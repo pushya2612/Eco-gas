@@ -1,4 +1,7 @@
-const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:8000/api';
+const configuredApiUrl = import.meta.env.VITE_API_URL?.trim().replace(/\/+$/, '');
+const API_BASE = configuredApiUrl
+  ? (/\/api$/i.test(configuredApiUrl) ? configuredApiUrl : `${configuredApiUrl}/api`)
+  : (import.meta.env.DEV ? 'http://localhost:8000/api' : '');
 export const BACKEND_ORIGIN = API_BASE.replace(/\/api\/?$/, '');
 
 const TOKEN_KEY = 'ecoGasToken';
@@ -44,18 +47,28 @@ export async function apiRequest(path, options = {}) {
 
   let response;
   try {
+    if (!API_BASE) {
+      throw new Error('VITE_API_URL must be configured with the deployed EcoGas backend URL.');
+    }
     response = await fetch(`${API_BASE}${path}`, {
       ...options,
       headers,
     });
-  } catch {
-    const err = new Error('Unable to connect to the EcoGas backend server. Please confirm it is running on http://localhost:8000.');
+  } catch (error) {
+    const err = new Error(error.message || `Unable to connect to the EcoGas backend at ${API_BASE}.`);
     err.status = 0;
     throw err;
   }
 
   if (!response.ok) {
     const error = await response.json().catch(() => ({}));
+    if (response.status === 401 && token) {
+      clearAuthSession();
+      window.dispatchEvent(new Event('ecogas:session-expired'));
+    }
+    if (response.status === 403 && path.startsWith('/admin')) {
+      window.dispatchEvent(new Event('ecogas:admin-forbidden'));
+    }
     const err = new Error(error.detail || error.message || `API request failed (${response.status})`);
     err.status = response.status;
     throw err;

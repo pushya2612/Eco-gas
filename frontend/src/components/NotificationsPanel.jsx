@@ -1,23 +1,19 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { api } from '../api.js';
 
 export function NotificationsPanel({ onUnreadChange, onToast }) {
   const [notifications, setNotifications] = useState([]);
   const [loading, setLoading] = useState(true);
 
-  const loadNotifications = () => {
-    return api.getNotifications()
-      .then((res) => {
-        setNotifications(res.notifications || []);
-        if (onUnreadChange) onUnreadChange(res.unreadCount || 0);
-      })
-      .catch((error) => {
-        if (onToast) onToast(error.message || 'Unable to load notifications.', 'error');
-      })
-      .finally(() => {
-        setLoading(false);
-      });
-  };
+  const loadNotifications = useCallback(async () => {
+    try {
+      const res = await api.getNotifications();
+      setNotifications(res.notifications || []);
+      onUnreadChange?.(res.unreadCount || 0);
+    } catch (error) {
+      onToast?.(error.message || 'Unable to load notifications.', 'error');
+    }
+  }, [onToast, onUnreadChange]);
 
   useEffect(() => {
     let active = true;
@@ -25,28 +21,27 @@ export function NotificationsPanel({ onUnreadChange, onToast }) {
       .then((res) => {
         if (!active) return;
         setNotifications(res.notifications || []);
-        if (onUnreadChange) onUnreadChange(res.unreadCount || 0);
+        onUnreadChange?.(res.unreadCount || 0);
       })
       .catch((error) => {
-        if (active && onToast) onToast(error.message || 'Unable to load notifications.', 'error');
+        if (active) onToast?.(error.message || 'Unable to load notifications.', 'error');
       })
       .finally(() => {
         if (active) setLoading(false);
       });
-    return () => { active = false; };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    return () => {
+      active = false;
+    };
+  }, [onToast, onUnreadChange]);
 
   const handleMarkRead = async (id) => {
     try {
       await api.markNotificationRead(id);
-      setNotifications((prev) => {
-        const updated = prev.map((n) => (n.id === id ? { ...n, read: true } : n));
-        if (onUnreadChange) onUnreadChange(updated.filter((n) => !n.read).length);
-        return updated;
-      });
+      const updated = notifications.map((n) => (n.id === id ? { ...n, read: true } : n));
+      setNotifications(updated);
+      onUnreadChange?.(updated.filter((n) => !n.read).length);
     } catch (error) {
-      if (onToast) onToast(error.message, 'error');
+      onToast?.(error.message, 'error');
     }
   };
 
@@ -54,14 +49,18 @@ export function NotificationsPanel({ onUnreadChange, onToast }) {
     try {
       await api.markAllNotificationsRead();
       setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
-      if (onUnreadChange) onUnreadChange(0);
-      if (onToast) onToast('All notifications marked as read.', 'success');
+      onUnreadChange?.(0);
+      onToast?.('All notifications marked as read.', 'success');
     } catch (error) {
-      if (onToast) onToast(error.message, 'error');
+      onToast?.(error.message, 'error');
     }
   };
 
   const unreadCount = notifications.filter((n) => !n.read).length;
+  const handleRefresh = () => {
+    setLoading(true);
+    loadNotifications().finally(() => setLoading(false));
+  };
 
   return (
     <div className="page-section">
@@ -71,7 +70,7 @@ export function NotificationsPanel({ onUnreadChange, onToast }) {
           <p className="card-caption">Real-time alerts for waste verifications, collection schedules, payouts, orders, and support replies.</p>
         </div>
         <div className="action-buttons-row">
-          <button type="button" className="tbl-btn collect" onClick={loadNotifications}>Refresh</button>
+          <button type="button" className="tbl-btn collect" onClick={handleRefresh}>Refresh</button>
           {unreadCount > 0 && (
             <button type="button" className="tbl-btn approve" onClick={handleMarkAllRead}>
               Mark All Read ({unreadCount})

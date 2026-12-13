@@ -1,13 +1,24 @@
 import { useEffect, useState } from 'react';
-import { Routes, Route, Navigate } from 'react-router-dom';
+import { Routes, Route, Navigate, useNavigate } from 'react-router-dom';
 import { api, clearAuthSession, getAuthToken, getStoredUser, setAuthSession } from './api.js';
 import Login from './Login.jsx';
 import Admin from './pages/Admin.jsx';
 import Users from './pages/Users.jsx';
 
 export default function App() {
+  const navigate = useNavigate();
   const [authUser, setAuthUser] = useState(() => (getAuthToken() ? getStoredUser() : null));
   const [isCheckingAuth, setIsCheckingAuth] = useState(() => Boolean(getAuthToken()));
+
+  useEffect(() => {
+    const handleSessionExpired = () => {
+      clearAuthSession();
+      setAuthUser(null);
+      setIsCheckingAuth(false);
+    };
+    window.addEventListener('ecogas:session-expired', handleSessionExpired);
+    return () => window.removeEventListener('ecogas:session-expired', handleSessionExpired);
+  }, []);
 
   useEffect(() => {
     const token = getAuthToken();
@@ -98,7 +109,15 @@ export default function App() {
           !authUser ? (
             <Navigate to="/" replace />
           ) : authUser.role !== 'admin' ? (
-            <Navigate to="/users" replace />
+            <div className="login-wrapper">
+              <div className="login-card">
+                <h1>Access denied</h1>
+                <p>This account does not have administrator access.</p>
+                <button type="button" className="green-btn" onClick={() => navigate('/users')}>
+                  Go to customer dashboard
+                </button>
+              </div>
+            </div>
           ) : (
             <Admin authUser={authUser} onLogout={handleLogout} />
           )

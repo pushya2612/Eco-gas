@@ -35,31 +35,42 @@ export const sanitizeUser = (user) => ({
 export const ensureAdminAccount = async () => {
   await User.syncIndexes();
 
-  const firstName = (process.env.ADMIN_FIRST_NAME || 'Pushya').trim();
-  const username = normalizeUsername(process.env.ADMIN_USERNAME || 'pushya_m');
-  const phone = normalizePhone(process.env.ADMIN_PHONE || '8248037865');
-  const password = process.env.ADMIN_PASSWORD;
+  const firstName = (process.env.ADMIN_FIRST_NAME || 'EcoGas Admin').trim();
+  const username = normalizeUsername(process.env.ADMIN_USERNAME);
+  const phone = normalizePhone(process.env.ADMIN_PHONE);
 
   if (!username || !phone) {
-    console.warn('[Seed] Admin username or phone missing; skipping admin creation.');
+    console.warn('[Seed] ADMIN_USERNAME and ADMIN_PHONE must be configured; skipping admin bootstrap.');
     return;
   }
 
   const existingAdmin = await User.findOne({
     $or: [{ username }, { phone }],
-  });
+  }).select('+password');
 
   if (existingAdmin) {
-    if (existingAdmin.role !== 'admin') {
-      existingAdmin.role = 'admin';
-      await existingAdmin.save();
-      console.log(`[Seed] Updated role to admin for "${existingAdmin.username}".`);
-    } else {
+    if (existingAdmin.role === 'admin') {
       console.log(`[Seed] Admin account "${existingAdmin.username}" already exists.`);
+      return;
     }
+
+    const bootstrapPassword = process.env.ADMIN_PASSWORD;
+    if (!bootstrapPassword) {
+      console.warn('[Seed] ADMIN_PASSWORD is not set; refusing to promote an existing account.');
+      return;
+    }
+    if (!(await existingAdmin.matchPassword(bootstrapPassword))) {
+      console.warn('[Seed] Configured admin identifiers matched an account, but the password did not; refusing role promotion.');
+      return;
+    }
+
+    existingAdmin.role = 'admin';
+    await existingAdmin.save();
+    console.log(`[Seed] Promoted configured admin account "${existingAdmin.username}".`);
     return;
   }
 
+  const password = process.env.ADMIN_PASSWORD;
   if (!password) {
     console.warn('[Seed] ADMIN_PASSWORD is not set in environment; skipping admin account creation.');
     return;

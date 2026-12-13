@@ -73,6 +73,16 @@ export default function Users({ authUser, onLogout }) {
     toastTimerRef.current = setTimeout(() => setToast(null), 4500);
   }, []);
 
+  const handleWalletUpdated = useCallback((walletSummary) => {
+    setUser((prev) => ({
+      ...prev,
+      walletBalance: walletSummary.availableBalance,
+      totalEarnedAmount: walletSummary.totalEarnedAmount,
+      totalPaidAmount: walletSummary.totalPaidAmount,
+      pendingWithdrawalAmount: walletSummary.pendingWithdrawalAmount,
+    }));
+  }, []);
+
   useEffect(() => {
     return () => {
       if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
@@ -563,15 +573,7 @@ export default function Users({ authUser, onLogout }) {
           {/* 5, 6, 7. My EcoGas Wallet, UPI Withdrawals & Payment History */}
           {activeTab === 'wallet' && (
             <WalletSection
-              onWalletUpdated={(w) =>
-                setUser((prev) => ({
-                  ...prev,
-                  walletBalance: w.availableBalance,
-                  totalEarnedAmount: w.totalEarnedAmount,
-                  totalPaidAmount: w.totalPaidAmount,
-                  pendingWithdrawalAmount: w.pendingWithdrawalAmount,
-                }))
-              }
+              onWalletUpdated={handleWalletUpdated}
               onToast={showToast}
             />
           )}

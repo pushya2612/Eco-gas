@@ -31,6 +31,7 @@ export default function Admin({ authUser, onLogout }) {
   const [users, setUsers] = useState([]);
   const [unreadNotifications, setUnreadNotifications] = useState(0);
   const [unreadSupport, setUnreadSupport] = useState(0);
+  const [accessDenied, setAccessDenied] = useState(false);
 
   const showToast = useCallback((message, type = 'success') => {
     setToast({ message, type });
@@ -44,7 +45,14 @@ export default function Admin({ authUser, onLogout }) {
     };
   }, []);
 
+  useEffect(() => {
+    const denyAdminAccess = () => setAccessDenied(true);
+    window.addEventListener('ecogas:admin-forbidden', denyAdminAccess);
+    return () => window.removeEventListener('ecogas:admin-forbidden', denyAdminAccess);
+  }, []);
+
   const refreshDashboard = useCallback(() => {
+    if (accessDenied) return Promise.resolve();
     return api.getAdminDashboard().then((dashboard) => {
       if (dashboard?.stats) {
         setStats((prev) => ({ ...prev, ...dashboard.stats }));
@@ -63,9 +71,10 @@ export default function Admin({ authUser, onLogout }) {
         onLogout();
         return;
       }
+      if (error.status === 403) return;
       showToast(error.message || 'Unable to load admin dashboard from server.', 'error');
     });
-  }, [onLogout, showToast]);
+  }, [accessDenied, onLogout, showToast]);
 
   useEffect(() => {
     const refreshWhenVisible = () => {
@@ -133,6 +142,18 @@ export default function Admin({ authUser, onLogout }) {
   const adminDisplayName = authUser?.firstName || authUser?.name || 'Admin';
   const maxMonthlyWaste = Math.max(100, ...monthlyProduction.map((d) => Number(d.waste || 0)));
   const maxMonthlyBiogas = Math.max(50, ...monthlyProduction.map((d) => Number(d.biogas || 0)));
+
+  if (accessDenied) {
+    return (
+      <div className="login-wrapper">
+        <div className="login-card">
+          <h1>Access denied</h1>
+          <p>Your account is no longer authorized to access administrator functions.</p>
+          <button type="button" className="green-btn" onClick={onLogout}>Sign out</button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="app-layout">

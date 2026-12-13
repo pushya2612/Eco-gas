@@ -16,6 +16,7 @@ export function WalletSection({ onWalletUpdated, onToast }) {
   const [paymentHistory, setPaymentHistory] = useState([]);
   const [withdrawals, setWithdrawals] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [accessDenied, setAccessDenied] = useState(false);
 
   const [upiId, setUpiId] = useState('');
   const [amount, setAmount] = useState('');
@@ -34,7 +35,12 @@ export function WalletSection({ onWalletUpdated, onToast }) {
         setWithdrawals(res.withdrawals || []);
       })
       .catch((error) => {
-        if (onToast) onToast(error.message || 'Unable to load EcoGas Wallet.', 'error');
+        if (error.status === 403) {
+          setAccessDenied(true);
+          onToast?.('This wallet is available only to customer accounts.', 'error');
+          return;
+        }
+        onToast?.(error.message || 'Unable to load EcoGas Wallet.', 'error');
       })
       .finally(() => {
         setLoading(false);
@@ -92,6 +98,13 @@ export function WalletSection({ onWalletUpdated, onToast }) {
         </div>
       </div>
 
+      {accessDenied && (
+        <div className="tracker-card" role="alert">
+          <h3>Access denied</h3>
+          <p>Your current account is not authorized to view customer wallet information.</p>
+        </div>
+      )}
+      <div hidden={accessDenied}>
       {/* Wallet KPI Summary Cards */}
       <section className="stats-cards-grid">
         <div className="stat-card stat-card-emerald">
@@ -317,6 +330,7 @@ export function WalletSection({ onWalletUpdated, onToast }) {
             </table>
           </div>
         )}
+      </div>
       </div>
     </div>
   );
