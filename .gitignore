@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 node_modules/
 dist/
 uploads/
@@ -5,3 +6,20 @@ uploads/
 .env.*
 !.env.example
 *.log
+=======
+# Dependencies
+node_modules/
+frontend/node_modules/
+backend/node_modules/
+
+# Build files
+dist/
+frontend/dist/
+
+# Environment variables
+.env
+.env.local
+
+# Logs
+*.log
+>>>>>>> a3a802974b830a35451f76f1be5c5f34c4eb3040
