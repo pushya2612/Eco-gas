@@ -1,11 +1,10 @@
 export function RewardCard({
   points = 0,
-  rewardRate = 150,
   pointsPerRupee = 100,
   transactions = [],
-  onRedeem,
+  onOpenWallet,
 }) {
-  const equivalentValue = Math.round((points * pointsPerRupee) / 100);
+  const equivalentValue = +(Number(points || 0) / Math.max(1, Number(pointsPerRupee || 100))).toFixed(2);
 
   return (
     <div className="rewards-wallet-container">
@@ -37,7 +36,7 @@ export function RewardCard({
           <div className="balance-divider"></div>
 
           <div className="balance-item">
-            <span className="wallet-label">Equivalent Value</span>
+            <span className="wallet-label">Equivalent Rupee Balance</span>
             <div className="value-display">
               <span className="currency-symbol">₹</span>
               <span className="currency-value">{equivalentValue.toLocaleString()}</span>
@@ -46,26 +45,28 @@ export function RewardCard({
         </div>
 
         <div className="wallet-footer-actions">
-          <button
-            type="button"
-            className="wallet-action-btn primary"
-            onClick={onRedeem}
-          >
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-              <polyline points="20 6 9 17 4 12" />
-            </svg>
-            <span>Redeem for Biogas Cylinder</span>
-          </button>
+          {onOpenWallet && (
+            <button
+              type="button"
+              className="wallet-action-btn primary"
+              onClick={onOpenWallet}
+            >
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <polyline points="20 6 9 17 4 12" />
+              </svg>
+              <span>Open Wallet &amp; Request UPI Withdrawal</span>
+            </button>
+          )}
           <div className="wallet-rate-note">
-            Rate: 1 kg Waste = {rewardRate} Points • 100 Points = ₹{pointsPerRupee}
+            Current Conversion Rate: {pointsPerRupee} Points = ₹1 • Minimum Withdrawal: ₹50
           </div>
         </div>
       </div>
 
-      {/* Transaction History Card */}
+      {/* Transaction History Preview */}
       <div className="tracker-card transactions-card">
         <div className="card-header-flex">
-          <h4>Recent Transactions</h4>
+          <h4>Recent Wallet Activity</h4>
           <span className="card-tag">Wallet Ledger</span>
         </div>
 
@@ -76,26 +77,16 @@ export function RewardCard({
             transactions.map((tx) => {
               const isCredit = tx.type === 'credit' || (tx.points && tx.points.startsWith('+'));
               return (
-                <div key={tx.id} className="tx-item">
+                <div key={tx.transactionId || tx.id} className="tx-item">
                   <div className={`tx-icon ${isCredit ? 'credit' : 'debit'}`}>
-                    {isCredit ? (
-                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
-                        <line x1="12" y1="19" x2="12" y2="5" />
-                        <polyline points="5 12 12 5 19 12" />
-                      </svg>
-                    ) : (
-                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
-                        <line x1="12" y1="5" x2="12" y2="19" />
-                        <polyline points="19 12 12 19 5 12" />
-                      </svg>
-                    )}
+                    {isCredit ? '+' : '-'}
                   </div>
                   <div className="tx-details">
                     <span className="tx-desc">{tx.description}</span>
-                    <span className="tx-date">{tx.date} • Ref #{tx.id}</span>
+                    <span className="tx-date">{tx.date} • Ref #{tx.transactionId || tx.id}</span>
                   </div>
                   <div className={`tx-points ${isCredit ? 'credit-text' : 'debit-text'}`}>
-                    {tx.points} pts
+                    {tx.points}
                   </div>
                 </div>
               );

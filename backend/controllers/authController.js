@@ -26,8 +26,14 @@ export const sanitizeUser = (user) => ({
   location: user.location || 'Coimbatore, Tamil Nadu',
   status: user.status || 'Active',
   wasteAdded: user.wasteAdded ?? 0,
+  verifiedWasteKg: user.verifiedWasteKg ?? 0,
   biogasGenerated: +(user.biogasGenerated ?? 0).toFixed(1),
   points: user.points ?? 0,
+  reservedPoints: user.reservedPoints ?? 0,
+  totalPointsEarned: user.totalPointsEarned ?? 0,
+  totalPointsRedeemed: user.totalPointsRedeemed ?? 0,
+  pendingWithdrawalAmount: +(user.pendingWithdrawalAmount ?? 0).toFixed(2),
+  totalPaidAmount: +(user.totalPaidAmount ?? 0).toFixed(2),
   purchases: user.purchases ?? 0,
 });
 

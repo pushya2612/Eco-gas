@@ -42,6 +42,16 @@ const fertilizerSchema = new mongoose.Schema(
       lowercase: true,
       trim: true,
     },
+    productType: {
+      type: String,
+      enum: ['fertilizer', 'biogas'],
+      default: 'fertilizer',
+    },
+    category: {
+      type: String,
+      default: 'Organic Compost',
+      trim: true,
+    },
     imageUrl: {
       type: String,
       default: '',
@@ -61,8 +71,13 @@ const fertilizerSchema = new mongoose.Schema(
     },
     unit: {
       type: String,
-      enum: ['kg', 'litre'],
+      enum: ['kg', 'litre', 'cylinder', 'unit'],
       default: 'kg',
+    },
+    weightKg: {
+      type: Number,
+      default: 1,
+      min: 0.1,
     },
     pricePerUnit: {
       type: Number,
@@ -86,7 +101,7 @@ const fertilizerSchema = new mongoose.Schema(
   }
 );
 
-fertilizerSchema.index({ isActive: 1, createdAt: -1 });
+fertilizerSchema.index({ productType: 1, isActive: 1, createdAt: 1 });
 
 export const Fertilizer = mongoose.model('Fertilizer', fertilizerSchema);
 export default Fertilizer;

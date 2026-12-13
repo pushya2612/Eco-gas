@@ -1,9 +1,9 @@
 import mongoose from 'mongoose';
 
 export const WITHDRAWAL_STATUSES = [
-  'Not Requested',
-  'Withdrawal Requested',
-  'Payment Pending',
+  'Pending',
+  'Approved',
+  'Processing',
   'Paid',
   'Rejected',
 ];
@@ -25,6 +25,11 @@ const withdrawalRequestSchema = new mongoose.Schema(
       required: true,
       trim: true,
     },
+    userUsername: {
+      type: String,
+      default: '',
+      trim: true,
+    },
     upiId: {
       type: String,
       required: [true, 'UPI ID is required'],
@@ -35,12 +40,27 @@ const withdrawalRequestSchema = new mongoose.Schema(
     amount: {
       type: Number,
       required: [true, 'Withdrawal amount is required'],
-      min: [1, 'Withdrawal amount must be at least ₹1'],
+      min: [50, 'Minimum withdrawal amount is ₹50'],
+    },
+    pointsRedeemed: {
+      type: Number,
+      required: true,
+      min: 1,
+    },
+    conversionRateUsed: {
+      type: Number,
+      required: true,
+      min: 1,
     },
     status: {
       type: String,
       enum: WITHDRAWAL_STATUSES,
-      default: 'Withdrawal Requested',
+      default: 'Pending',
+    },
+    adminRemarks: {
+      type: String,
+      default: '',
+      trim: true,
     },
     transactionRef: {
       type: String,
@@ -52,11 +72,18 @@ const withdrawalRequestSchema = new mongoose.Schema(
       default: '',
       trim: true,
     },
+    idempotencyKey: {
+      type: String,
+      sparse: true,
+    },
     processedBy: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',
     },
     processedAt: {
+      type: Date,
+    },
+    paymentCompletedAt: {
       type: Date,
     },
     auditLog: [
@@ -75,6 +102,10 @@ const withdrawalRequestSchema = new mongoose.Schema(
 
 withdrawalRequestSchema.index({ user: 1, createdAt: -1 });
 withdrawalRequestSchema.index({ status: 1, createdAt: -1 });
+withdrawalRequestSchema.index(
+  { user: 1, idempotencyKey: 1 },
+  { unique: true, partialFilterExpression: { idempotencyKey: { $type: 'string' } } },
+);
 
 export const WithdrawalRequest = mongoose.model('WithdrawalRequest', withdrawalRequestSchema);
 export default WithdrawalRequest;

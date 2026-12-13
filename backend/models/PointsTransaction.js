@@ -22,30 +22,64 @@ const pointsTransactionSchema = new mongoose.Schema(
       enum: ['credit', 'debit'],
       required: true,
     },
+    category: {
+      type: String,
+      enum: [
+        'waste_reward',
+        'points_credited',
+        'withdrawal_reserved',
+        'withdrawal_approved',
+        'withdrawal_completed',
+        'withdrawal_rejected',
+        'points_refunded',
+        'points_redeemed',
+        'points',
+        'cash_reward',
+        'withdrawal',
+        'refund',
+      ],
+      default: 'points_credited',
+    },
     amount: {
       type: Number,
       required: true,
       min: 0,
     },
+    pointsDelta: {
+      type: Number,
+      default: 0,
+    },
     points: {
-      type: String, // e.g. "+1,500" or "-500"
+      type: String,
       required: true,
+    },
+    currencyAmount: {
+      type: Number,
+      default: 0,
+    },
+    conversionRateUsed: {
+      type: Number,
+      default: 100,
     },
     description: {
       type: String,
       required: true,
     },
     date: {
-      type: String, // formatted e.g. "06 Sep 2026" or "Just now"
+      type: String,
       required: true,
     },
     relatedCollection: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Collection',
     },
-    relatedBooking: {
+    relatedWithdrawal: {
       type: mongoose.Schema.Types.ObjectId,
-      ref: 'Booking',
+      ref: 'WithdrawalRequest',
+    },
+    relatedOrder: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Order',
     },
     balanceAfter: {
       type: Number,
@@ -53,23 +87,16 @@ const pointsTransactionSchema = new mongoose.Schema(
     },
     status: {
       type: String,
-      enum: ['Completed', 'Pending', 'Failed'],
+      enum: ['Completed', 'Pending', 'Approved', 'Processing', 'Paid', 'Rejected', 'Failed'],
       default: 'Completed',
-    },
-    category: {
-      type: String,
-      enum: ['points', 'cash_reward', 'withdrawal', 'refund'],
-      default: 'points',
-    },
-    currencyAmount: {
-      type: Number,
-      default: 0,
     },
   },
   {
     timestamps: true,
   }
 );
+
+pointsTransactionSchema.index({ user: 1, createdAt: -1 });
 
 export const PointsTransaction = mongoose.model('PointsTransaction', pointsTransactionSchema);
 export default PointsTransaction;

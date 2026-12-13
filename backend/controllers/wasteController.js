@@ -653,10 +653,11 @@ export const verifyAndManageCollection = async (req, res, next) => {
     if (isRewardEligibleStatus && verifiedWeight !== null && verifiedWeight > 0 && !existing.rewardCredited) {
       const settings = await getOrCreateSettings();
       const wasteRates = normalizeWasteRates(settings);
+      const pointsPerRupee = Math.max(1, Number(settings.pointsPerRupee || 100));
       const isContaminated = existing.wasteType === 'Contaminated Waste';
       const ratePerKg = isContaminated ? 0 : (wasteRates[existing.wasteType] ?? 1);
       const cashReward = +(verifiedWeight * ratePerKg).toFixed(2);
-      const pointsEarned = isContaminated ? 0 : Math.round(verifiedWeight * (settings.rewardRate || 150));
+      const pointsEarned = isContaminated ? 0 : Math.round(verifiedWeight * ratePerKg * pointsPerRupee);
       const biogasEst = isContaminated ? 0 : +(verifiedWeight * (settings.biogasYieldFactor || 0.3)).toFixed(2);
       const fertEst = isContaminated ? 0 : +(verifiedWeight * (settings.fertilizerYieldFactor || 0.45)).toFixed(2);
 
@@ -685,8 +686,8 @@ export const verifyAndManageCollection = async (req, res, next) => {
               wasteAdded: isContaminated ? 0 : verifiedWeight,
               biogasGenerated: biogasEst,
               points: pointsEarned,
+              totalPointsEarned: pointsEarned,
               totalEarnedAmount: cashReward,
-              walletBalance: cashReward,
             },
           },
           { new: true },
@@ -697,19 +698,20 @@ export const verifyAndManageCollection = async (req, res, next) => {
           updatedUser.wasteAdded = +updatedUser.wasteAdded.toFixed(1);
           updatedUser.biogasGenerated = +updatedUser.biogasGenerated.toFixed(1);
           updatedUser.totalEarnedAmount = +updatedUser.totalEarnedAmount.toFixed(2);
-          updatedUser.walletBalance = +updatedUser.walletBalance.toFixed(2);
           await updatedUser.save();
 
-          if (cashReward > 0 || pointsEarned > 0) {
+          if (pointsEarned > 0) {
             await PointsTransaction.create({
               transactionId: `TX-${Math.floor(100000 + Math.random() * 900000)}`,
               user: updatedUser._id,
               type: 'credit',
-              category: 'cash_reward',
+              category: 'waste_reward',
               amount: pointsEarned,
+              pointsDelta: pointsEarned,
               currencyAmount: cashReward,
+              conversionRateUsed: pointsPerRupee,
               points: `+${pointsEarned.toLocaleString()}`,
-              description: `Verified ${existing.wasteType} (${verifiedWeight} kg @ ₹${ratePerKg}/kg -> ₹${cashReward})`,
+              description: `Waste submission reward: ${existing.wasteType} (${verifiedWeight} kg verified @ ₹${ratePerKg}/kg)`,
               date: formatDate(Date.now()),
               relatedCollection: existing._id,
               balanceAfter: updatedUser.points,
@@ -720,8 +722,8 @@ export const verifyAndManageCollection = async (req, res, next) => {
           await createNotification({
             user: updatedUser._id,
             audience: 'user',
-            title: 'Rewards Credited to Your Wallet',
-            message: `${verifiedWeight} kg of ${existing.wasteType} verified! Earned ₹${cashReward} cash reward and +${pointsEarned.toLocaleString()} EcoPoints.`,
+            title: 'Reward Points Credited to Your Wallet',
+            message: `${verifiedWeight} kg of ${existing.wasteType} verified! +${pointsEarned.toLocaleString()} points (₹${+(pointsEarned / pointsPerRupee).toFixed(2)} value) credited.`,
             type: 'wallet',
           });
         }
@@ -875,6 +877,9 @@ export const updateAdminConfig = async (req, res, next) => {
       fertilizerYieldFactor,
       deliveryCharge,
       pricePerKg,
+      pointsPerRupee,
+      minWithdrawalRupees,
+      rewardRate,
     } = req.body;
 
     const settings = await getOrCreateSettings();
@@ -961,6 +966,30 @@ export const updateAdminConfig = async (req, res, next) => {
       settings.pricePerKg = val;
     }
 
+    if (pointsPerRupee !== undefined) {
+      const val = Number(pointsPerRupee);
+      if (!Number.isFinite(val) || val < 1) {
+        return res.status(400).json({ success: false, message: 'Points per ₹1 must be at least 1.', detail: 'Points per ₹1 must be at least 1.' });
+      }
+      settings.pointsPerRupee = val;
+    }
+
+    if (minWithdrawalRupees !== undefined) {
+      const val = Number(minWithdrawalRupees);
+      if (!Number.isFinite(val) || val < 50) {
+        return res.status(400).json({ success: false, message: 'Minimum withdrawal must be at least ₹50.', detail: 'Minimum withdrawal must be at least ₹50.' });
+      }
+      settings.minWithdrawalRupees = val;
+    }
+
+    if (rewardRate !== undefined) {
+      const val = Number(rewardRate);
+      if (!Number.isFinite(val) || val < 1) {
+        return res.status(400).json({ success: false, message: 'Reward rate must be at least 1.', detail: 'Reward rate must be at least 1.' });
+      }
+      settings.rewardRate = val;
+    }
+
     await settings.save();
 
     return res.status(200).json({
@@ -972,6 +1001,9 @@ export const updateAdminConfig = async (req, res, next) => {
       fertilizerYieldFactor: settings.fertilizerYieldFactor,
       deliveryCharge: settings.deliveryCharge,
       pricePerKg: settings.pricePerKg,
+      pointsPerRupee: settings.pointsPerRupee,
+      minWithdrawalRupees: settings.minWithdrawalRupees,
+      rewardRate: settings.rewardRate,
     });
   } catch (error) {
     return next(error);

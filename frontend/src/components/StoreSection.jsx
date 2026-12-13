@@ -2,47 +2,51 @@ import { useCallback, useEffect, useState } from 'react';
 import { api, resolveImageUrl } from '../api.js';
 
 export function StoreSection({
+  storeMode = 'fertilizer', // 'biogas' | 'fertilizer'
   cart,
   setCart,
   defaultAddress = '',
   defaultPhone = '',
-  walletBalance = 0,
   onOrderPlaced,
   onToast,
 }) {
+  const isBiogas = storeMode === 'biogas';
   const [products, setProducts] = useState([]);
-  const [deliveryCharge, setDeliveryCharge] = useState(40);
+  const [deliveryCharge, setDeliveryCharge] = useState(isBiogas ? 0 : 40);
+  const [categoryFilter, setCategoryFilter] = useState('All');
   const [loading, setLoading] = useState(true);
   const [selectedProduct, setSelectedProduct] = useState(null);
 
-  // Checkout state
   const [deliveryAddress, setDeliveryAddress] = useState(defaultAddress || 'Coimbatore, Tamil Nadu');
   const [contactPhone, setContactPhone] = useState(defaultPhone || '');
   const [paymentMethod, setPaymentMethod] = useState('Cash on Delivery');
   const [isCheckingOut, setIsCheckingOut] = useState(false);
 
-  // Review state
   const [reviewRating, setReviewRating] = useState(5);
   const [reviewComment, setReviewComment] = useState('');
   const [isSubmittingReview, setIsSubmittingReview] = useState(false);
 
   const loadProducts = useCallback(() => {
-    return api.getStoreProducts(false)
+    return api.getStoreProducts({ type: storeMode, all: false })
       .then((res) => {
         setProducts(res.products || []);
-        if (res.deliveryCharge !== undefined) setDeliveryCharge(res.deliveryCharge);
+        setDeliveryCharge(isBiogas ? 0 : (res.deliveryCharge ?? 40));
       })
       .catch((error) => {
-        if (onToast) onToast(error.message || 'Could not load EcoGas Organic Store.', 'error');
+        if (onToast) onToast(error.message || 'Could not load store products.', 'error');
       })
       .finally(() => {
         setLoading(false);
       });
-  }, [onToast]);
+  }, [isBiogas, onToast, storeMode]);
 
   useEffect(() => {
     loadProducts();
   }, [loadProducts]);
+
+  const categories = ['All', ...Array.from(new Set(products.map((p) => p.category).filter(Boolean)))];
+  const visibleProducts =
+    categoryFilter === 'All' ? products : products.filter((p) => p.category === categoryFilter);
 
   const addToCart = (product) => {
     if (product.stock < 1) {
@@ -57,9 +61,7 @@ export function StoreSection({
           return prev;
         }
         return prev.map((item) =>
-          item.productId === product.id
-            ? { ...item, quantity: item.quantity + 1 }
-            : item,
+          item.productId === product.id ? { ...item, quantity: item.quantity + 1 } : item,
         );
       }
       return [
@@ -112,17 +114,17 @@ export function StoreSection({
 
     setIsCheckingOut(true);
     try {
-      const res = await api.createFertilizerOrder({
+      const res = await api.createOrder({
         items: cart.map((c) => ({ productId: c.productId, quantity: c.quantity })),
         deliveryAddress: deliveryAddress.trim(),
         contactPhone: contactPhone.trim(),
         paymentMethod,
-        idempotencyKey: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        idempotencyKey: `${storeMode}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
       });
       setCart([]);
       await loadProducts();
       if (onOrderPlaced) onOrderPlaced(res.order);
-      if (onToast) onToast(res.message || 'Fertilizer order placed!', 'success');
+      if (onToast) onToast(res.message || 'Order placed successfully!', 'success');
     } catch (error) {
       if (onToast) onToast(error.message || 'Checkout failed.', 'error');
     } finally {
@@ -156,43 +158,64 @@ export function StoreSection({
     <div className="page-section">
       <div className="section-header-flex">
         <div>
-          <h2>EcoGas Organic Store</h2>
-          <p className="card-caption">Bio-digested organic fertilizers and composts produced from verified circular bio-waste.</p>
+          <h2>{isBiogas ? 'EcoGas Biogas Store' : 'EcoGas Organic Fertilizer Store'}</h2>
+          <p className="card-caption">
+            {isBiogas
+              ? 'Order 96% pure clean bio-CNG cylinders & smart-meter top-ups with zero-emission delivery.'
+              : 'Shop nutrient-rich organic composts, vermicompost, and bio-slurry produced from verified bio-waste.'}
+          </p>
         </div>
-        <span className="points-calc-pill">Cart: {cart.reduce((s, i) => s + i.quantity, 0)} items (₹{orderTotal})</span>
+        <div className="action-buttons-row">
+          {categories.length > 2 && (
+            <select
+              value={categoryFilter}
+              onChange={(e) => setCategoryFilter(e.target.value)}
+              className="custom-form-select compact-select"
+            >
+              {categories.map((cat) => (
+                <option key={cat} value={cat}>{cat}</option>
+              ))}
+            </select>
+          )}
+          <span className="points-calc-pill">
+            Cart: {cart.reduce((s, i) => s + i.quantity, 0)} items (₹{orderTotal})
+          </span>
+        </div>
       </div>
 
       <div className="store-main-layout">
-        {/* Product Grid */}
         <div>
           {loading ? (
-            <div className="tracker-card"><p className="timeline-empty">Loading EcoGas Organic Store...</p></div>
-          ) : products.length === 0 ? (
+            <div className="tracker-card"><p className="timeline-empty">Loading store catalog...</p></div>
+          ) : visibleProducts.length === 0 ? (
             <div className="empty-state-box">
-              <h3>Store Catalog Empty</h3>
-              <p>No active fertilizer products are currently available.</p>
+              <h3>No Products Found</h3>
+              <p>No active products are currently available in this category.</p>
             </div>
           ) : (
             <div className="store-products-grid">
-              {products.map((product) => (
+              {visibleProducts.map((product) => (
                 <article key={product.id} className="store-product-card">
                   <div className="store-product-media">
                     {product.imageUrl ? (
                       <img src={resolveImageUrl(product.imageUrl)} alt={product.name} className="store-product-img" />
                     ) : (
                       <div className="store-product-placeholder">
-                        <span>🌱</span>
-                        <small>{product.unit === 'litre' ? 'Liquid Bio-Nutrients' : 'Organic Solid Manure'}</small>
+                        <span>{isBiogas ? '🔥' : '🌱'}</span>
+                        <small>{product.category}</small>
                       </div>
                     )}
                     <span className={`status-badge-chip ${product.stock > 0 ? 'chip-green' : 'chip-red'}`}>
-                      {product.stock > 0 ? `${product.stock} ${product.unit} in stock` : 'Out of Stock'}
+                      {product.stock > 0 ? `${product.stock} ${product.unit} available` : 'Out of Stock'}
                     </span>
                   </div>
 
                   <div className="store-product-body">
                     <div className="store-title-row">
-                      <h3>{product.name}</h3>
+                      <div>
+                        <span className="timeline-type-pill">{product.category}</span>
+                        <h3>{product.name}</h3>
+                      </div>
                       <strong className="store-price">₹{product.pricePerUnit}/{product.unit}</strong>
                     </div>
 
@@ -209,26 +232,14 @@ export function StoreSection({
                       </div>
                     )}
 
-                    {product.applications?.length > 0 && (
-                      <div className="store-chips-row">
-                        {product.applications.slice(0, 3).map((app, idx) => (
-                          <span key={idx} className="timeline-type-pill">{app}</span>
-                        ))}
-                      </div>
-                    )}
-
                     <div className="store-rating-row">
                       {product.reviewCount > 0 ? (
                         <span>★ {product.averageRating} ({product.reviewCount} verified review{product.reviewCount > 1 ? 's' : ''})</span>
                       ) : (
                         <span className="text-dim">No reviews yet</span>
                       )}
-                      <button
-                        type="button"
-                        className="text-link"
-                        onClick={() => setSelectedProduct(product)}
-                      >
-                        Reviews & Details
+                      <button type="button" className="text-link" onClick={() => setSelectedProduct(product)}>
+                        Reviews &amp; Details
                       </button>
                     </div>
 
@@ -246,23 +257,18 @@ export function StoreSection({
             </div>
           )}
 
-          {/* Selected Product Reviews Drawer/Panel */}
           {selectedProduct && (
             <div className="tracker-card mt-20">
               <div className="card-header-flex">
                 <div>
-                  <h3>{selectedProduct.name} – Customer Reviews</h3>
+                  <h3>{selectedProduct.name} – Verified Reviews</h3>
                   <p className="card-caption">
                     {selectedProduct.reviewCount > 0
                       ? `Average rating: ★ ${selectedProduct.averageRating} (${selectedProduct.reviewCount} verified buyer reviews)`
                       : 'No customer reviews submitted yet.'}
                   </p>
                 </div>
-                <button
-                  type="button"
-                  className="tbl-btn reject"
-                  onClick={() => setSelectedProduct(null)}
-                >
+                <button type="button" className="tbl-btn reject" onClick={() => setSelectedProduct(null)}>
                   Close
                 </button>
               </div>
@@ -308,7 +314,7 @@ export function StoreSection({
                       type="text"
                       value={reviewComment}
                       onChange={(e) => setReviewComment(e.target.value)}
-                      placeholder="Share how this fertilizer performed on your crops..."
+                      placeholder="Share your experience..."
                       required
                       className="custom-form-input"
                     />
@@ -322,18 +328,18 @@ export function StoreSection({
           )}
         </div>
 
-        {/* Shopping Cart & Checkout Sidebar */}
+        {/* Shopping Cart & Checkout */}
         <aside className="tracker-card store-cart-card">
           <div className="card-header-flex">
             <div>
-              <h3>Shopping Cart</h3>
+              <h3>{isBiogas ? 'Biogas Cart' : 'Fertilizer Cart'}</h3>
               <p className="card-caption">Review items and checkout</p>
             </div>
             <span className="count-tag">{cart.length} Products</span>
           </div>
 
           {cart.length === 0 ? (
-            <p className="timeline-empty">Your cart is empty. Add organic fertilizers from the store.</p>
+            <p className="timeline-empty">Your cart is empty. Add products to place an order.</p>
           ) : (
             <>
               <div className="cart-items-list">
@@ -361,7 +367,7 @@ export function StoreSection({
                 </div>
                 <div className="price-line">
                   <span>Delivery Charges</span>
-                  <strong>₹{effectiveDelivery.toFixed(2)}</strong>
+                  <strong>{effectiveDelivery === 0 ? 'FREE' : `₹${effectiveDelivery.toFixed(2)}`}</strong>
                 </div>
                 <div className="price-total-line">
                   <span>Order Total</span>
@@ -371,9 +377,9 @@ export function StoreSection({
 
               <form onSubmit={handleCheckout} className="add-waste-form mt-12">
                 <div className="form-group-block">
-                  <label htmlFor="store-addr">Delivery Address</label>
+                  <label htmlFor={`addr-${storeMode}`}>Delivery Address</label>
                   <input
-                    id="store-addr"
+                    id={`addr-${storeMode}`}
                     type="text"
                     value={deliveryAddress}
                     onChange={(e) => setDeliveryAddress(e.target.value)}
@@ -382,9 +388,9 @@ export function StoreSection({
                   />
                 </div>
                 <div className="form-group-block">
-                  <label htmlFor="store-phone">Contact Phone</label>
+                  <label htmlFor={`phone-${storeMode}`}>Contact Phone</label>
                   <input
-                    id="store-phone"
+                    id={`phone-${storeMode}`}
                     type="tel"
                     value={contactPhone}
                     onChange={(e) => setContactPhone(e.target.value)}
@@ -393,18 +399,15 @@ export function StoreSection({
                   />
                 </div>
                 <div className="form-group-block">
-                  <label htmlFor="store-pay">Payment Method</label>
+                  <label htmlFor={`pay-${storeMode}`}>Payment Method</label>
                   <select
-                    id="store-pay"
+                    id={`pay-${storeMode}`}
                     value={paymentMethod}
                     onChange={(e) => setPaymentMethod(e.target.value)}
                     className="custom-form-select"
                   >
                     <option value="Cash on Delivery">Cash on Delivery</option>
                     <option value="UPI on Delivery">UPI on Delivery</option>
-                    <option value="EcoGas Wallet">
-                      EcoGas Wallet (Bal: ₹{walletBalance.toFixed(2)})
-                    </option>
                   </select>
                 </div>
                 <button type="submit" className="purchase-submit-btn" disabled={isCheckingOut}>

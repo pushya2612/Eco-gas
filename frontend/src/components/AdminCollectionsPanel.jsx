@@ -5,12 +5,21 @@ import { WASTE_CATEGORIES } from '../data/mockData.js';
 const ALL_CATEGORIES = [...WASTE_CATEGORIES, 'Contaminated Waste'];
 const DAY_LIST = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
+const INTERNAL_TABS = [
+  { id: 'submissions', label: '1. Waste Submissions' },
+  { id: 'requests', label: '2. Collection Requests' },
+  { id: 'schedule', label: '3. Collection Schedule' },
+  { id: 'assigned', label: '4. Assigned Collections' },
+  { id: 'completed', label: '5. Completed Collections' },
+  { id: 'pending', label: '6. Pending Collections' },
+];
+
 export function AdminCollectionsPanel({
-  mode = 'waste', // 'waste' | 'scheduling'
   scheduleConfig,
   onDashboardRefresh,
   onToast,
 }) {
+  const [subTab, setSubTab] = useState('submissions');
   const [collections, setCollections] = useState([]);
   const [loading, setLoading] = useState(true);
   const [viewMode, setViewMode] = useState('table'); // 'table' | 'calendar'
@@ -42,7 +51,7 @@ export function AdminCollectionsPanel({
     return api.getAdminCollections({
       date: filterDate,
       category: filterCategory,
-      ...(mode === 'waste' ? { status: filterStatus } : { collectionStatus: filterStatus }),
+      ...(subTab === 'submissions' ? { status: filterStatus } : { collectionStatus: filterStatus }),
     })
       .then((res) => {
         setCollections(res.collections || []);
@@ -53,11 +62,27 @@ export function AdminCollectionsPanel({
       .finally(() => {
         setLoading(false);
       });
-  }, [filterCategory, filterDate, filterStatus, mode, onToast]);
+  }, [filterCategory, filterDate, filterStatus, onToast, subTab]);
 
   useEffect(() => {
     loadCollections();
   }, [loadCollections]);
+
+  const tabFilteredCollections = collections.filter((item) => {
+    switch (subTab) {
+      case 'requests':
+        return ['Pending Confirmation', 'Reschedule Requested', 'Scheduled'].includes(item.collectionStatus);
+      case 'assigned':
+        return Boolean(item.assignedStaff) || item.collectionStatus === 'Collection In Progress';
+      case 'completed':
+        return item.collectionStatus === 'Collected' || item.status === 'Collected';
+      case 'pending':
+        return ['Pending', 'Under Review'].includes(item.status) ||
+          ['Pending Confirmation', 'Confirmed', 'Rescheduled', 'Reschedule Requested', 'Collection In Progress'].includes(item.collectionStatus);
+      default:
+        return true;
+    }
+  });
 
   const openEditor = (item) => {
     setActiveItem(item);
@@ -126,14 +151,8 @@ export function AdminCollectionsPanel({
 
   const handleSaveScheduleConfig = async (e) => {
     e.preventDefault();
-    const timeSlots = cfgSlotsText
-      .split('\n')
-      .map((s) => s.trim())
-      .filter(Boolean);
-    const unavailableDates = cfgUnavailableText
-      .split(',')
-      .map((s) => s.trim())
-      .filter(Boolean);
+    const timeSlots = cfgSlotsText.split('\n').map((s) => s.trim()).filter(Boolean);
+    const unavailableDates = cfgUnavailableText.split(',').map((s) => s.trim()).filter(Boolean);
 
     setIsSaving(true);
     try {
@@ -156,7 +175,7 @@ export function AdminCollectionsPanel({
     }
   };
 
-  const groupedByDate = collections.reduce((acc, item) => {
+  const groupedByDate = tabFilteredCollections.reduce((acc, item) => {
     const key = item.scheduledDateStr || 'Unscheduled';
     if (!acc[key]) acc[key] = [];
     acc[key].push(item);
@@ -167,14 +186,12 @@ export function AdminCollectionsPanel({
     <div className="page-section">
       <div className="section-header-flex">
         <div>
-          <h2>{mode === 'waste' ? 'Waste Submissions & Weight Verification' : 'Collection Scheduling Management'}</h2>
+          <h2>Waste Management &amp; Collection Scheduling</h2>
           <p className="card-caption">
-            {mode === 'waste'
-              ? 'Review submissions, verify actual collected weight, inspect photos, and approve or reject rewards.'
-              : 'Confirm pickup dates/slots, process reschedules, assign staff, mark Collected/Missed, and configure slot capacity.'}
+            Verify waste submissions, approve/reject weights, assign collection schedules, and manage pickup capacity.
           </p>
         </div>
-        {mode === 'scheduling' && (
+        {subTab === 'schedule' && (
           <div className="action-buttons-row">
             <button
               type="button"
@@ -192,6 +209,25 @@ export function AdminCollectionsPanel({
             </button>
           </div>
         )}
+      </div>
+
+      {/* 6 Internal Section Tabs */}
+      <div className="subtabs-bar mb-20" role="tablist">
+        {INTERNAL_TABS.map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            role="tab"
+            aria-selected={subTab === t.id}
+            className={`subtab-pill ${subTab === t.id ? 'active' : ''}`}
+            onClick={() => {
+              setSubTab(t.id);
+              setFilterStatus('');
+            }}
+          >
+            {t.label}
+          </button>
+        ))}
       </div>
 
       {/* Filters */}
@@ -228,7 +264,7 @@ export function AdminCollectionsPanel({
               className="custom-form-select"
             >
               <option value="">All Statuses</option>
-              {mode === 'waste' ? (
+              {subTab === 'submissions' ? (
                 <>
                   <option value="Pending">Pending</option>
                   <option value="Under Review">Under Review</option>
@@ -267,12 +303,12 @@ export function AdminCollectionsPanel({
         </div>
       </div>
 
-      {/* Verification & Scheduling Modal/Panel */}
+      {/* Verification & Scheduling Editor */}
       {activeItem && (
         <div className="tracker-card mb-20">
           <div className="card-header-flex">
             <div>
-              <h3>Verify & Manage #{activeItem.submissionCode} ({activeItem.userName})</h3>
+              <h3>Verify &amp; Manage #{activeItem.submissionCode} ({activeItem.userName})</h3>
               <p className="card-caption">
                 Submitted {activeItem.quantity} kg • Scheduled: {activeItem.scheduledDateStr} ({activeItem.timeSlot}) • Address: {activeItem.location}
               </p>
@@ -303,7 +339,6 @@ export function AdminCollectionsPanel({
                     step="0.1"
                     value={actualWeight}
                     onChange={(e) => setActualWeight(e.target.value)}
-                    placeholder="Verified kg"
                     className="custom-form-input"
                   />
                 </div>
@@ -347,7 +382,7 @@ export function AdminCollectionsPanel({
 
               <div className="form-row-2col">
                 <div className="form-group-block">
-                  <label htmlFor="adm-staff">Assigned Staff (Optional)</label>
+                  <label htmlFor="adm-staff">Assigned Staff / Collector</label>
                   <input
                     id="adm-staff"
                     type="text"
@@ -371,18 +406,18 @@ export function AdminCollectionsPanel({
               </div>
 
               <button type="submit" className="add-waste-submit-btn" disabled={isSaving}>
-                <span>{isSaving ? 'Saving...' : 'Save Verification & Calculate Eligible Reward'}</span>
+                <span>{isSaving ? 'Saving...' : 'Save Verification & Credit Reward Points'}</span>
               </button>
             </form>
 
             <div>
-              <p><strong>User Phone:</strong> {activeItem.userPhone || 'N/A'}</p>
+              <p><strong>Customer Phone:</strong> {activeItem.userPhone || 'N/A'}</p>
               <p><strong>Instructions:</strong> {activeItem.description || 'None'}</p>
               <p>
                 <strong>Reward Status:</strong>{' '}
                 {activeItem.rewardCredited
-                  ? `Credited ₹${activeItem.cashRewardAmount} & +${activeItem.pointsEarned} pts`
-                  : 'Not credited yet (credits once upon Approved/Collected with verified weight)'}
+                  ? `Credited +${activeItem.pointsEarned.toLocaleString()} pts`
+                  : 'Credits once upon Approved/Collected with verified weight'}
               </p>
               {activeItem.imageUrl ? (
                 <div className="mt-12">
@@ -400,8 +435,8 @@ export function AdminCollectionsPanel({
         </div>
       )}
 
-      {/* Calendar View (Scheduling Mode) */}
-      {mode === 'scheduling' && viewMode === 'calendar' ? (
+      {/* Calendar or Table View */}
+      {subTab === 'schedule' && viewMode === 'calendar' ? (
         <div className="calendar-grid">
           {Object.keys(groupedByDate).sort().map((dateKey) => (
             <div key={dateKey} className="tracker-card">
@@ -414,7 +449,10 @@ export function AdminCollectionsPanel({
                   <div key={item.id} className="calendar-slot-item">
                     <div>
                       <strong>{item.timeSlot}</strong> • {item.userName} ({item.quantity} kg {item.wasteType})
-                      <div className="text-dim small-text">{item.location} • Status: {item.collectionStatus}</div>
+                      <div className="text-dim small-text">
+                        {item.location} • Status: {item.collectionStatus}
+                        {item.assignedStaff ? ` • Staff: ${item.assignedStaff}` : ''}
+                      </div>
                     </div>
                     <button type="button" className="tbl-btn collect" onClick={() => openEditor(item)}>
                       Manage
@@ -429,24 +467,24 @@ export function AdminCollectionsPanel({
         <div className="tracker-card">
           {loading ? (
             <p className="timeline-empty">Loading collection records...</p>
-          ) : collections.length === 0 ? (
-            <p className="timeline-empty">No matching submissions found.</p>
+          ) : tabFilteredCollections.length === 0 ? (
+            <p className="timeline-empty">No matching records in this section.</p>
           ) : (
             <div className="table-responsive">
               <table className="custom-table">
                 <thead>
                   <tr>
-                    <th>ID / User</th>
-                    <th>Category & Location</th>
-                    <th>Est. / Actual</th>
-                    <th>Date & Time Slot</th>
+                    <th>ID / Customer</th>
+                    <th>Category &amp; Location</th>
+                    <th>Est. / Verified</th>
+                    <th>Schedule &amp; Staff</th>
                     <th>Statuses</th>
                     <th>Reward</th>
                     <th>Actions</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {collections.map((item) => (
+                  {tabFilteredCollections.map((item) => (
                     <tr key={item.id}>
                       <td>
                         <span className="order-id-badge">{item.submissionCode}</span>
@@ -458,7 +496,7 @@ export function AdminCollectionsPanel({
                         <div className="text-dim small-text">{item.location}</div>
                         {item.rescheduleRequest?.requestedDate && (
                           <div className="small-text text-amber">
-                            Reschedule requested: {item.rescheduleRequest.requestedDate} ({item.rescheduleRequest.requestedTimeSlot})
+                            Reschedule: {item.rescheduleRequest.requestedDate} ({item.rescheduleRequest.requestedTimeSlot})
                           </div>
                         )}
                       </td>
@@ -469,6 +507,7 @@ export function AdminCollectionsPanel({
                       <td>
                         <div>{item.scheduledDateStr}</div>
                         <div className="text-dim small-text">{item.timeSlot}</div>
+                        {item.assignedStaff && <div className="small-text text-emerald">Staff: {item.assignedStaff}</div>}
                       </td>
                       <td>
                         <div>Sub: <strong>{item.status}</strong></div>
@@ -476,7 +515,7 @@ export function AdminCollectionsPanel({
                       </td>
                       <td>
                         {item.rewardCredited ? (
-                          <span className="points-plus">₹{item.cashRewardAmount}</span>
+                          <span className="points-plus">+{item.pointsEarned.toLocaleString()} pts</span>
                         ) : (
                           <span className="text-dim">Pending</span>
                         )}
@@ -484,7 +523,7 @@ export function AdminCollectionsPanel({
                       <td>
                         <div className="action-buttons-row">
                           <button type="button" className="tbl-btn approve" onClick={() => openEditor(item)}>
-                            Verify / Edit
+                            Verify / Assign
                           </button>
                           {item.collectionStatus === 'Pending Confirmation' && (
                             <button
@@ -512,7 +551,7 @@ export function AdminCollectionsPanel({
                                 disabled={isSaving}
                                 onClick={() => handleRescheduleDecision(item, 'reject')}
                               >
-                                Decline Reschedule
+                                Decline
                               </button>
                             </>
                           )}
@@ -527,12 +566,12 @@ export function AdminCollectionsPanel({
         </div>
       )}
 
-      {/* Collection Capacity & Slot Configuration (Scheduling Mode) */}
-      {mode === 'scheduling' && (
+      {/* Collection Capacity & Slot Configuration (shown on Collection Schedule subtab) */}
+      {subTab === 'schedule' && (
         <div className="tracker-card mt-20">
           <div className="card-header-flex">
             <div>
-              <h3>Collection Capacity & Availability Settings</h3>
+              <h3>Collection Capacity &amp; Availability Settings</h3>
               <p className="card-caption">Configure operating days, daily/slot capacity, unavailable dates, and same-day cutoff hour.</p>
             </div>
           </div>

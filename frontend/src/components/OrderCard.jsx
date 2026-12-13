@@ -1,53 +1,34 @@
-export function OrderCard({ order }) {
-  const steps = [
-    'Order Placed',
-    'Processing',
-    'Dispatched',
-    'Out for Delivery',
-    'Delivered',
-  ];
+import { ORDER_TIMELINE_STEPS } from '../data/mockData.js';
 
-  const getStepIndex = (status) => {
-    switch (status) {
-      case 'Order Placed':
-        return 0;
-      case 'Processing':
-        return 1;
-      case 'Dispatched':
-        return 2;
-      case 'Out for Delivery':
-        return 3;
-      case 'Delivered':
-        return 4;
-      case 'Cancelled':
-        return -1;
-      default:
-        return 0;
-    }
-  };
-
-  const currentStep = getStepIndex(order.status);
-  const emissionsSaved = +(Number(order.quantity || 0) * 2.4).toFixed(1);
+export function OrderCard({ order, onCancelOrder, isCancelling = false }) {
+  const status = order.deliveryStatus || order.status || 'Order Placed';
+  const currentStep = status === 'Cancelled' ? -1 : Math.max(0, ORDER_TIMELINE_STEPS.indexOf(status));
+  const formattedDate = order.createdAt
+    ? new Date(order.createdAt).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })
+    : order.date || '';
 
   return (
     <div className="order-card">
       <div className="order-card-top">
         <div className="order-info-group">
-          <span className="order-id">Order #{order.id}</span>
-          <span className="order-date">{order.date}</span>
+          <span className="order-id">Order #{order.orderId || order.id}</span>
+          <span className="order-date">
+            {formattedDate} • {order.orderCategory || 'EcoGas'}
+          </span>
         </div>
         <div className="order-price-group">
-          <span className="order-qty-pill">{order.quantity} kg Clean Biogas</span>
-          <span className="order-amount">₹{order.amount}</span>
+          <span className="order-qty-pill">{order.productSummary || order.item}</span>
+          <span className="order-amount">₹{order.totalAmount ?? order.amount}</span>
         </div>
       </div>
 
-      {/* Horizontal Delivery Step Timeline */}
+      {/* 6-Step Horizontal Delivery Progress Timeline */}
       <div className="delivery-step-tracker">
-        {steps.map((stepName, idx) => {
+        {ORDER_TIMELINE_STEPS.map((stepName, idx) => {
           const isDone = currentStep >= 0 && idx < currentStep;
           const isCurrent = currentStep >= 0 && idx === currentStep;
           const isUpcoming = currentStep < 0 || idx > currentStep;
+          const stepEntry = (order.timeline || []).find((t) => t.step === stepName);
 
           return (
             <div
@@ -64,6 +45,11 @@ export function OrderCard({ order }) {
                 {isUpcoming && <span className="step-empty-dot"></span>}
               </div>
               <span className="step-label">{stepName}</span>
+              {stepEntry?.timestamp && (
+                <span className="step-time-sub">
+                  {new Date(stepEntry.timestamp).toLocaleDateString('en-GB', { day: '2-digit', month: 'short' })}
+                </span>
+              )}
             </div>
           );
         })}
@@ -71,12 +57,21 @@ export function OrderCard({ order }) {
 
       <div className="order-card-footer">
         <div className="delivery-est">
-          <span className="est-label">Current Status:</span>
-          <strong className="status-highlight">{order.status}</strong>
+          <span className="est-label">Delivery:</span>
+          <strong className="status-highlight">{status}</strong>
+          <span className="est-label">• Payment:</span>
+          <strong>{order.paymentStatus || 'Pending'} ({order.paymentMethod || 'COD'})</strong>
         </div>
-        <div className="carbon-credit-pill">
-          🌱 Saves {emissionsSaved} kg fossil LPG emissions
-        </div>
+        {onCancelOrder && ['Order Placed', 'Order Confirmed'].includes(status) && (
+          <button
+            type="button"
+            className="tbl-btn reject"
+            disabled={isCancelling}
+            onClick={() => onCancelOrder(order.id)}
+          >
+            {isCancelling ? 'Cancelling...' : 'Cancel Order'}
+          </button>
+        )}
       </div>
     </div>
   );

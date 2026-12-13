@@ -1,7 +1,4 @@
-const configuredApiUrl = import.meta.env.VITE_API_URL?.trim().replace(/\/+$/, '');
-const API_BASE = configuredApiUrl
-  ? (/\/api$/i.test(configuredApiUrl) ? configuredApiUrl : `${configuredApiUrl}/api`)
-  : (import.meta.env.DEV ? 'http://localhost:8000/api' : '');
+const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:8000/api';
 export const BACKEND_ORIGIN = API_BASE.replace(/\/api\/?$/, '');
 
 const TOKEN_KEY = 'ecoGasToken';
@@ -47,28 +44,18 @@ export async function apiRequest(path, options = {}) {
 
   let response;
   try {
-    if (!API_BASE) {
-      throw new Error('VITE_API_URL must be configured with the deployed EcoGas backend URL.');
-    }
     response = await fetch(`${API_BASE}${path}`, {
       ...options,
       headers,
     });
-  } catch (error) {
-    const err = new Error(error.message || `Unable to connect to the EcoGas backend at ${API_BASE}.`);
+  } catch {
+    const err = new Error('Unable to connect to the EcoGas backend server. Please confirm it is running on http://localhost:8000.');
     err.status = 0;
     throw err;
   }
 
   if (!response.ok) {
     const error = await response.json().catch(() => ({}));
-    if (response.status === 401 && token) {
-      clearAuthSession();
-      window.dispatchEvent(new Event('ecogas:session-expired'));
-    }
-    if (response.status === 403 && path.startsWith('/admin')) {
-      window.dispatchEvent(new Event('ecogas:admin-forbidden'));
-    }
     const err = new Error(error.detail || error.message || `API request failed (${response.status})`);
     err.status = response.status;
     throw err;
@@ -95,14 +82,8 @@ export const api = {
   markAllNotificationsRead: () =>
     apiRequest('/notifications/read-all', { method: 'PATCH' }),
 
-  // User Dashboard & Biogas Cylinder Orders
+  // Customer Dashboard & Biowaste Collection Scheduling
   getUserDashboard: () => apiRequest('/users/dashboard'),
-  addOrder: (order) =>
-    apiRequest('/users/orders', { method: 'POST', body: JSON.stringify(order) }),
-  redeemPoints: (points = 500) =>
-    apiRequest('/users/rewards/redeem', { method: 'POST', body: JSON.stringify({ points }) }),
-
-  // Biowaste Submission & Collection Scheduling
   getCollectionAvailability: (date) =>
     apiRequest(`/collections/availability?date=${encodeURIComponent(date)}`),
   submitBiowaste: (formData) =>
@@ -116,23 +97,31 @@ export const api = {
   cancelCollection: (id) =>
     apiRequest(`/users/collections/${encodeURIComponent(id)}/cancel`, { method: 'PATCH' }),
 
-  // EcoGas Cash Wallet & UPI Withdrawals
-  getWallet: () => apiRequest('/users/wallet'),
+  // Customer Wallet & Points Withdrawals
+  getWallet: (search = '') =>
+    apiRequest(`/users/wallet${search ? `?search=${encodeURIComponent(search)}` : ''}`),
   requestWithdrawal: (payload) =>
     apiRequest('/users/withdrawals', { method: 'POST', body: JSON.stringify(payload) }),
 
-  // EcoGas Organic Fertilizer Store
-  getStoreProducts: (all = false) =>
-    apiRequest(`/store/products${all ? '?all=true' : ''}`),
+  // Biogas Store, Fertilizer Store & Unified Customer Orders
+  getStoreProducts: ({ type = '', all = false } = {}) => {
+    const params = new URLSearchParams();
+    if (type) params.set('type', type);
+    if (all) params.set('all', 'true');
+    const q = params.toString();
+    return apiRequest(`/store/products${q ? `?${q}` : ''}`);
+  },
   addProductReview: (productId, payload) =>
     apiRequest(`/store/products/${encodeURIComponent(productId)}/reviews`, {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
-  createFertilizerOrder: (payload) =>
+  createOrder: (payload) =>
     apiRequest('/store/orders', { method: 'POST', body: JSON.stringify(payload) }),
-  getMyFertilizerOrders: () => apiRequest('/store/orders'),
-  cancelFertilizerOrder: (id) =>
+  getMyOrders: () => apiRequest('/store/orders'),
+  trackMyOrder: (orderId) =>
+    apiRequest(`/store/orders/track/${encodeURIComponent(orderId)}`),
+  cancelMyOrder: (id) =>
     apiRequest(`/store/orders/${encodeURIComponent(id)}/cancel`, { method: 'PATCH' }),
 
   // Customer Care Support
@@ -149,14 +138,6 @@ export const api = {
 
   // Admin APIs
   getAdminDashboard: () => apiRequest('/admin/dashboard'),
-  updateSettings: (settings) =>
-    apiRequest('/admin/settings', {
-      method: 'PATCH',
-      body: JSON.stringify({
-        reward_rate: settings.rewardRate,
-        points_per_rupee: settings.pointsPerRupee,
-      }),
-    }),
   updateAdminConfig: (payload) =>
     apiRequest('/admin/schedule-config', { method: 'PATCH', body: JSON.stringify(payload) }),
   getAdminCollections: (params = {}) => {
@@ -175,7 +156,12 @@ export const api = {
       method: 'PATCH',
       body: JSON.stringify(payload),
     }),
-  getAdminWithdrawals: () => apiRequest('/admin/withdrawals'),
+  getAdminWithdrawals: (params = {}) => {
+    const query = new URLSearchParams(
+      Object.entries(params).filter(([, v]) => v !== undefined && v !== ''),
+    ).toString();
+    return apiRequest(`/admin/withdrawals${query ? `?${query}` : ''}`);
+  },
   processWithdrawal: (id, payload) =>
     apiRequest(`/admin/withdrawals/${encodeURIComponent(id)}`, {
       method: 'PATCH',
@@ -188,9 +174,16 @@ export const api = {
       method: 'PATCH',
       body: formData,
     }),
-  adminGetFertilizerOrders: () => apiRequest('/admin/store/orders'),
-  adminUpdateFertilizerOrderStatus: (id, payload) =>
-    apiRequest(`/admin/store/orders/${encodeURIComponent(id)}/status`, {
+  adminGetOrders: (params = {}) => {
+    const query = new URLSearchParams(
+      Object.entries(params).filter(([, v]) => v !== undefined && v !== ''),
+    ).toString();
+    return apiRequest(`/admin/orders${query ? `?${query}` : ''}`);
+  },
+  adminTrackOrder: (orderId) =>
+    apiRequest(`/admin/orders/track/${encodeURIComponent(orderId)}`),
+  adminUpdateOrderStatus: (id, payload) =>
+    apiRequest(`/admin/orders/${encodeURIComponent(id)}/status`, {
       method: 'PATCH',
       body: JSON.stringify(payload),
     }),
@@ -200,11 +193,12 @@ export const api = {
       method: 'PATCH',
       body: JSON.stringify({ status }),
     }),
-  updateDelivery: (id, status) =>
-    apiRequest(`/admin/deliveries/${encodeURIComponent(id)}`, {
-      method: 'PATCH',
-      body: JSON.stringify({ status }),
-    }),
+  getAdminUsers: (params = {}) => {
+    const query = new URLSearchParams(
+      Object.entries(params).filter(([, v]) => v !== undefined && v !== ''),
+    ).toString();
+    return apiRequest(`/admin/users${query ? `?${query}` : ''}`);
+  },
   updateUser: (id, status) =>
     apiRequest(`/admin/users/${encodeURIComponent(id)}`, {
       method: 'PATCH',

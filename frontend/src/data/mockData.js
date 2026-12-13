@@ -29,6 +29,15 @@ export const SUPPORT_CATEGORIES = [
   'Other Queries',
 ];
 
+export const ORDER_TIMELINE_STEPS = [
+  'Order Placed',
+  'Order Confirmed',
+  'Processing',
+  'Dispatched',
+  'Out for Delivery',
+  'Delivered',
+];
+
 export const initialUserData = {
   firstName: '',
   name: '',
@@ -40,33 +49,35 @@ export const initialUserData = {
   verifiedWasteKg: 0,
   biogasGenerated: 0,
   points: 0,
-  purchases: 0,
-  walletBalance: 0,
-  totalEarnedAmount: 0,
-  totalPaidAmount: 0,
+  reservedPoints: 0,
+  equivalentRupees: 0,
+  totalPointsEarned: 0,
+  totalPointsRedeemed: 0,
   pendingWithdrawalAmount: 0,
+  totalPaidAmount: 0,
+  purchases: 0,
 };
 
 export const initialAdminStats = {
   totalUsers: 0,
-  totalAccounts: 0,
   totalWasteSubmitted: 0,
   totalWasteCollected: 0,
   biogasProduced: 0,
   fertilizerProduced: 0,
   pointsDistributed: 0,
-  totalRewardsEarned: 0,
+  totalOutstandingRewardValue: 0,
   totalWithdrawalsRequested: 0,
   totalPaymentsCompleted: 0,
+  totalOrders: 0,
+  totalBiogasOrders: 0,
   totalFertilizerOrders: 0,
+  pendingDeliveries: 0,
   totalSupportQueries: 0,
   pendingSupportQueries: 0,
   totalScheduledCollections: 0,
   pendingCollections: 0,
   completedCollections: 0,
   missedCollections: 0,
-  totalOrders: 0,
-  pendingDeliveries: 0,
 };
 
 export const initialProductionMetrics = {
@@ -75,11 +86,4 @@ export const initialProductionMetrics = {
   bioFertilizer: 0,
 };
 
-export const productionMonthlyData = [
-  { month: 'Jan', waste: 0, biogas: 0, fertilizer: 0 },
-  { month: 'Feb', waste: 0, biogas: 0, fertilizer: 0 },
-  { month: 'Mar', waste: 0, biogas: 0, fertilizer: 0 },
-  { month: 'Apr', waste: 0, biogas: 0, fertilizer: 0 },
-  { month: 'May', waste: 0, biogas: 0, fertilizer: 0 },
-  { month: 'Jun', waste: 0, biogas: 0, fertilizer: 0 },
-];
+export const productionMonthlyData = [];

@@ -9,10 +9,10 @@ import OrderCard from '../components/OrderCard.jsx';
 import Notification from '../components/Notification.jsx';
 import WalletSection from '../components/WalletSection.jsx';
 import StoreSection from '../components/StoreSection.jsx';
+import TrackOrdersSection from '../components/TrackOrdersSection.jsx';
 import SupportSection from '../components/SupportSection.jsx';
 import NotificationsPanel from '../components/NotificationsPanel.jsx';
 import CollectionScheduleSection from '../components/CollectionScheduleSection.jsx';
-import PurchasePage from './Purchase.jsx';
 import {
   DEFAULT_WASTE_RATES,
   WASTE_CATEGORIES,
@@ -34,17 +34,15 @@ export default function Users({ authUser, onLogout }) {
     ...initialUserData,
     ...(authUser || {}),
   }));
-  const [rewardRate, setRewardRate] = useState(150);
   const [pointsPerRupee, setPointsPerRupee] = useState(100);
-  const [pricePerKg, setPricePerKg] = useState(80);
   const [wasteRates, setWasteRates] = useState(DEFAULT_WASTE_RATES);
   const [monthlyData, setMonthlyData] = useState([]);
   const [timeline, setTimeline] = useState([]);
   const [collections, setCollections] = useState([]);
   const [transactions, setTransactions] = useState([]);
   const [orders, setOrders] = useState([]);
-  const [fertilizerOrders, setFertilizerOrders] = useState([]);
-  const [cart, setCart] = useState([]);
+  const [biogasCart, setBiogasCart] = useState([]);
+  const [fertilizerCart, setFertilizerCart] = useState([]);
   const [unreadNotifications, setUnreadNotifications] = useState(0);
   const [unreadSupport, setUnreadSupport] = useState(0);
 
@@ -58,7 +56,6 @@ export default function Users({ authUser, onLogout }) {
   const [wasteImageFile, setWasteImageFile] = useState(null);
   const [availability, setAvailability] = useState({ dateAvailable: true, reason: '', slots: [] });
   const [isSubmittingWaste, setIsSubmittingWaste] = useState(false);
-  const [isSubmittingOrder, setIsSubmittingOrder] = useState(false);
   const [cancellingOrderId, setCancellingOrderId] = useState('');
 
   // Profile edit form
@@ -73,16 +70,6 @@ export default function Users({ authUser, onLogout }) {
     toastTimerRef.current = setTimeout(() => setToast(null), 4500);
   }, []);
 
-  const handleWalletUpdated = useCallback((walletSummary) => {
-    setUser((prev) => ({
-      ...prev,
-      walletBalance: walletSummary.availableBalance,
-      totalEarnedAmount: walletSummary.totalEarnedAmount,
-      totalPaidAmount: walletSummary.totalPaidAmount,
-      pendingWithdrawalAmount: walletSummary.pendingWithdrawalAmount,
-    }));
-  }, []);
-
   useEffect(() => {
     return () => {
       if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
@@ -93,9 +80,9 @@ export default function Users({ authUser, onLogout }) {
     return Promise.all([
       api.getUserDashboard(),
       api.getMyCollections(),
-      api.getMyFertilizerOrders(),
+      api.getMyOrders(),
     ])
-      .then(([dashboard, colRes, fertOrdersRes]) => {
+      .then(([dashboard, colRes, ordersRes]) => {
         if (dashboard?.user) {
           setUser(dashboard.user);
           setProfFirstName(dashboard.user.firstName || dashboard.user.name || '');
@@ -103,19 +90,20 @@ export default function Users({ authUser, onLogout }) {
           setProfLocation(dashboard.user.location || 'Coimbatore, Tamil Nadu');
         }
         if (dashboard?.settings) {
-          if (dashboard.settings.rewardRate) setRewardRate(dashboard.settings.rewardRate);
           if (dashboard.settings.pointsPerRupee) setPointsPerRupee(dashboard.settings.pointsPerRupee);
-          if (dashboard.settings.pricePerKg) setPricePerKg(dashboard.settings.pricePerKg);
           if (dashboard.settings.wasteRates) setWasteRates(dashboard.settings.wasteRates);
         }
         if (Array.isArray(dashboard?.monthlyData)) setMonthlyData(dashboard.monthlyData);
         if (Array.isArray(dashboard?.timeline)) setTimeline(dashboard.timeline);
         if (Array.isArray(dashboard?.transactions)) setTransactions(dashboard.transactions);
-        if (Array.isArray(dashboard?.orders)) setOrders(dashboard.orders);
+        if (Array.isArray(ordersRes?.orders)) {
+          setOrders(ordersRes.orders);
+        } else if (Array.isArray(dashboard?.orders)) {
+          setOrders(dashboard.orders);
+        }
         if (dashboard?.unreadNotifications !== undefined) setUnreadNotifications(dashboard.unreadNotifications);
         if (dashboard?.unreadSupport !== undefined) setUnreadSupport(dashboard.unreadSupport);
         if (Array.isArray(colRes?.collections)) setCollections(colRes.collections);
-        if (Array.isArray(fertOrdersRes?.orders)) setFertilizerOrders(fertOrdersRes.orders);
       })
       .catch((error) => {
         if (error.status === 401 && onLogout) {
@@ -181,7 +169,7 @@ export default function Users({ authUser, onLogout }) {
 
       const result = await api.submitBiowaste(fd);
       showToast(
-        result.message || 'Biowaste submission saved! Rewards will be credited after Admin weight verification.',
+        result.message || 'Biowaste submission saved! Points will be credited after Admin weight verification.',
         'success',
       );
       setWasteDescription('');
@@ -195,53 +183,11 @@ export default function Users({ authUser, onLogout }) {
     }
   };
 
-  const handlePurchaseSuccess = async (orderData) => {
-    setIsSubmittingOrder(true);
-    try {
-      const result = await api.addOrder(orderData);
-      if (result?.order) {
-        setOrders((prev) => [result.order, ...prev]);
-        setUser((prev) => ({
-          ...prev,
-          purchases: result.totalPurchases ?? prev.purchases + 1,
-        }));
-        showToast(
-          `Order #${result.order.id} placed successfully! ${result.order.quantity} kg clean bio-CNG cylinder booked.`,
-          'success',
-        );
-      }
-    } catch (error) {
-      showToast(`Order failed: ${error.message}`, 'error');
-    } finally {
-      setIsSubmittingOrder(false);
-    }
-  };
-
-  const handleRedeemPoints = async () => {
-    if (user.points < 500) {
-      showToast('Minimum 500 points required to redeem rewards.', 'error');
-      return;
-    }
-    try {
-      const result = await api.redeemPoints(500);
-      setUser((prev) => ({
-        ...prev,
-        points: result.newPointsBalance,
-      }));
-      if (result.transaction) {
-        setTransactions((prev) => [result.transaction, ...prev]);
-      }
-      showToast('500 Points redeemed! ₹500 discount voucher applied to your next refill.', 'success');
-    } catch (error) {
-      showToast(error.message || 'Could not redeem points.', 'error');
-    }
-  };
-
-  const handleCancelFertilizerOrder = async (orderId) => {
+  const handleCancelOrder = async (orderId) => {
     setCancellingOrderId(orderId);
     try {
-      const res = await api.cancelFertilizerOrder(orderId);
-      showToast(res.message || 'Fertilizer order cancelled.', 'success');
+      const res = await api.cancelMyOrder(orderId);
+      showToast(res.message || 'Order cancelled.', 'success');
       await loadDashboardAndCollections();
     } catch (error) {
       showToast(error.message || 'Could not cancel order.', 'error');
@@ -259,7 +205,7 @@ export default function Users({ authUser, onLogout }) {
         organization: profOrg.trim(),
         location: profLocation.trim(),
       });
-      if (res.user) setUser(res.user);
+      if (res.user) setUser((prev) => ({ ...prev, ...res.user }));
       showToast('Profile settings updated.', 'success');
     } catch (error) {
       showToast(error.message || 'Failed to update profile.', 'error');
@@ -268,10 +214,12 @@ export default function Users({ authUser, onLogout }) {
     }
   };
 
-  const displayName = user.firstName || user.name || 'Member';
+  const displayName = user.firstName || user.name || 'Customer';
   const todayStr = getTodayLocalStr();
   const currentRatePerKg = wasteRates[wasteType] ?? 1;
-  const estCashReward = +(Math.max(0, parseFloat(quantityKg) || 0) * currentRatePerKg).toFixed(2);
+  const estPoints = Math.round(Math.max(0, parseFloat(quantityKg) || 0) * currentRatePerKg * pointsPerRupee);
+  const estCashReward = +(estPoints / pointsPerRupee).toFixed(2);
+  const equivalentRupees = +(Number(user.points || 0) / Math.max(1, pointsPerRupee)).toFixed(2);
 
   const renderBiowasteForm = (prefix) => (
     <form onSubmit={handleAddWaste} className="add-waste-form">
@@ -285,7 +233,7 @@ export default function Users({ authUser, onLogout }) {
         >
           {WASTE_CATEGORIES.map((cat) => (
             <option key={cat} value={cat}>
-              {cat} (₹{wasteRates[cat] ?? 1}/kg)
+              {cat} ({Math.round((wasteRates[cat] ?? 1) * pointsPerRupee)} pts / ₹{wasteRates[cat] ?? 1} per kg)
             </option>
           ))}
         </select>
@@ -295,7 +243,7 @@ export default function Users({ authUser, onLogout }) {
         <div className="form-group-block">
           <div className="label-with-calc">
             <label htmlFor={`${prefix}-waste-qty`}>Estimated Quantity (kg)</label>
-            <span className="live-points-preview">Est. ₹{estCashReward}</span>
+            <span className="live-points-preview">Est. +{estPoints.toLocaleString()} pts (₹{estCashReward})</span>
           </div>
           <div className="input-with-suffix">
             <input
@@ -421,7 +369,8 @@ export default function Users({ authUser, onLogout }) {
         badges={{
           notifications: unreadNotifications,
           support: unreadSupport,
-          cart: cart.reduce((s, i) => s + i.quantity, 0),
+          biogasCart: biogasCart.reduce((s, i) => s + i.quantity, 0),
+          fertilizerCart: fertilizerCart.reduce((s, i) => s + i.quantity, 0),
         }}
       />
 
@@ -443,11 +392,13 @@ export default function Users({ authUser, onLogout }) {
                 <div className="welcome-text-wrap">
                   <h2>Welcome back, {displayName}! 🌱</h2>
                   <p>
-                    Contributing from <strong>{user.organization}</strong> • Verified Biowaste & Circular Energy Portal
+                    Contributing from <strong>{user.organization}</strong> • Circular Bio-Energy &amp; Rewards Portal
                   </p>
                 </div>
                 <div className="banner-quick-badge">
-                  <span className="badge-pill">Wallet: ₹{(user.walletBalance || 0).toLocaleString()}</span>
+                  <span className="badge-pill">
+                    Points: {(user.points || 0).toLocaleString()} (₹{equivalentRupees})
+                  </span>
                   <span className="badge-stat">Verified Waste: {user.verifiedWasteKg || 0} kg</span>
                 </div>
               </section>
@@ -466,15 +417,15 @@ export default function Users({ authUser, onLogout }) {
                   color="cyan"
                 />
                 <StatCard
-                  title="EcoGas Cash Wallet"
-                  value={`₹${(user.walletBalance || 0).toLocaleString()}`}
-                  subtitle={`Earned: ₹${(user.totalEarnedAmount || 0).toLocaleString()} • Points: ${(user.points || 0).toLocaleString()}`}
+                  title="Available Wallet Points"
+                  value={(user.points || 0).toLocaleString()}
+                  subtitle={`Equivalent: ₹${equivalentRupees} (${pointsPerRupee} pts = ₹1)`}
                   color="amber"
                 />
                 <StatCard
                   title="Total Orders"
-                  value={(user.purchases || 0) + fertilizerOrders.length}
-                  subtitle={`${fertilizerOrders.length} fertilizer • ${orders.length} biogas`}
+                  value={orders.length}
+                  subtitle="Biogas & organic fertilizer orders"
                   color="blue"
                 />
               </section>
@@ -483,8 +434,8 @@ export default function Users({ authUser, onLogout }) {
                 <div className="tracker-card add-waste-card">
                   <div className="card-header-flex">
                     <div>
-                      <h3>Submit Biowaste & Schedule Pickup</h3>
-                      <p className="card-caption">Rewards are credited after Admin verifies actual collected weight</p>
+                      <h3>Submit Biowaste &amp; Schedule Pickup</h3>
+                      <p className="card-caption">Points are credited after Admin verifies actual collected weight</p>
                     </div>
                     <span className="points-calc-pill">Up to ₹{Math.max(...Object.values(wasteRates))}/kg</span>
                   </div>
@@ -493,10 +444,9 @@ export default function Users({ authUser, onLogout }) {
 
                 <RewardCard
                   points={user.points}
-                  rewardRate={rewardRate}
                   pointsPerRupee={pointsPerRupee}
                   transactions={transactions.slice(0, 4)}
-                  onRedeem={handleRedeemPoints}
+                  onOpenWallet={() => setActiveTab('wallet')}
                 />
               </div>
 
@@ -512,8 +462,8 @@ export default function Users({ authUser, onLogout }) {
               <div className="recent-orders-section">
                 <div className="section-header-flex">
                   <div>
-                    <h3>Recent Biogas Cylinder Orders</h3>
-                    <p className="card-caption">Live tracking for clean bio-CNG orders</p>
+                    <h3>Recent Orders</h3>
+                    <p className="card-caption">Live 6-step tracking for Biogas &amp; Fertilizer purchases</p>
                   </div>
                   <button type="button" className="view-all-btn" onClick={() => setActiveTab('orders')}>
                     View All Orders &rarr;
@@ -522,12 +472,17 @@ export default function Users({ authUser, onLogout }) {
 
                 {orders.length === 0 ? (
                   <div className="empty-state-box">
-                    <p>No biogas cylinder orders yet. Visit Purchase Biogas or EcoGas Organic Store.</p>
+                    <p>No orders yet. Visit Biogas Store or Fertilizer Store to shop.</p>
                   </div>
                 ) : (
                   <div className="orders-list-grid">
                     {orders.slice(0, 2).map((order) => (
-                      <OrderCard key={order.id} order={order} />
+                      <OrderCard
+                        key={order.id}
+                        order={order}
+                        onCancelOrder={handleCancelOrder}
+                        isCancelling={cancellingOrderId === order.id}
+                      />
                     ))}
                   </div>
                 )}
@@ -540,7 +495,7 @@ export default function Users({ authUser, onLogout }) {
             <div className="page-section">
               <div className="section-header">
                 <div>
-                  <h2>Submit Biowaste & Schedule Collection</h2>
+                  <h2>Submit Biowaste &amp; Schedule Collection</h2>
                   <p>Choose your waste category, upload an optional photo, and reserve an available pickup slot.</p>
                 </div>
               </div>
@@ -570,147 +525,101 @@ export default function Users({ authUser, onLogout }) {
             />
           )}
 
-          {/* 5, 6, 7. My EcoGas Wallet, UPI Withdrawals & Payment History */}
+          {/* 5. My EcoGas Wallet */}
           {activeTab === 'wallet' && (
             <WalletSection
-              onWalletUpdated={handleWalletUpdated}
+              onWalletUpdated={(w) =>
+                setUser((prev) => ({
+                  ...prev,
+                  points: w.availablePoints,
+                  reservedPoints: w.reservedPoints,
+                  equivalentRupees: w.equivalentRupees,
+                  totalPointsEarned: w.totalPointsEarned,
+                  totalPointsRedeemed: w.totalPointsRedeemed,
+                  pendingWithdrawalAmount: w.pendingWithdrawalAmount,
+                  totalPaidAmount: w.totalSuccessfulWithdrawals,
+                }))
+              }
               onToast={showToast}
             />
           )}
 
-          {/* 8 & 9. EcoGas Organic Store & Shopping Cart */}
-          {activeTab === 'store' && (
+          {/* 6. Biogas Store */}
+          {activeTab === 'biogas-store' && (
             <StoreSection
-              cart={cart}
-              setCart={setCart}
+              key="biogas-store"
+              storeMode="biogas"
+              cart={biogasCart}
+              setCart={setBiogasCart}
               defaultAddress={user.location}
               defaultPhone={user.phone}
-              walletBalance={user.walletBalance || 0}
               onOrderPlaced={loadDashboardAndCollections}
               onToast={showToast}
             />
           )}
 
-          {/* 10. My Orders (Fertilizer + Biogas Cylinder Orders) */}
+          {/* 7. Fertilizer Store */}
+          {activeTab === 'fertilizer-store' && (
+            <StoreSection
+              key="fertilizer-store"
+              storeMode="fertilizer"
+              cart={fertilizerCart}
+              setCart={setFertilizerCart}
+              defaultAddress={user.location}
+              defaultPhone={user.phone}
+              onOrderPlaced={loadDashboardAndCollections}
+              onToast={showToast}
+            />
+          )}
+
+          {/* 8. My Orders */}
           {activeTab === 'orders' && (
             <div className="page-section">
-              <div className="section-header">
+              <div className="section-header-flex">
                 <div>
                   <h2>My Orders</h2>
-                  <p>Track fertilizer store orders and bio-CNG cylinder deliveries.</p>
+                  <p className="card-caption">All Biogas Store &amp; Fertilizer Store orders with live delivery status.</p>
                 </div>
-              </div>
-
-              <div className="tracker-card mb-20">
-                <div className="card-header-flex">
-                  <h3>EcoGas Organic Store – Fertilizer Orders</h3>
-                  <span className="count-tag">{fertilizerOrders.length} Orders</span>
-                </div>
-                {fertilizerOrders.length === 0 ? (
-                  <p className="timeline-empty">No fertilizer orders yet. Visit EcoGas Organic Store to shop.</p>
-                ) : (
-                  <div className="table-responsive">
-                    <table className="custom-table">
-                      <thead>
-                        <tr>
-                          <th>Order ID</th>
-                          <th>Items</th>
-                          <th>Payment</th>
-                          <th className="text-right">Total</th>
-                          <th>Status</th>
-                          <th>Action</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {fertilizerOrders.map((o) => (
-                          <tr key={o.id}>
-                            <td>
-                              <span className="order-id-badge">{o.orderId}</span>
-                              <div className="text-dim small-text">{new Date(o.createdAt).toLocaleDateString('en-GB')}</div>
-                            </td>
-                            <td>
-                              {o.items.map((it, idx) => (
-                                <div key={idx} className="small-text">
-                                  {it.name} × {it.quantity} {it.unit} (₹{it.lineTotal})
-                                </div>
-                              ))}
-                              <div className="text-dim small-text">Ship to: {o.deliveryAddress}</div>
-                            </td>
-                            <td>
-                              <div>{o.paymentMethod}</div>
-                              <div className="text-dim small-text">{o.paymentStatus}</div>
-                            </td>
-                            <td className="text-right"><strong>₹{o.totalAmount}</strong></td>
-                            <td>
-                              <span
-                                className={`status-badge-chip ${
-                                  o.status === 'Delivered' || o.status === 'Confirmed'
-                                    ? 'chip-green'
-                                    : o.status === 'Cancelled'
-                                      ? 'chip-red'
-                                      : 'chip-amber'
-                                }`}
-                              >
-                                {o.status}
-                              </span>
-                            </td>
-                            <td>
-                              {['Pending', 'Confirmed'].includes(o.status) && (
-                                <button
-                                  type="button"
-                                  className="tbl-btn reject"
-                                  disabled={cancellingOrderId === o.id}
-                                  onClick={() => handleCancelFertilizerOrder(o.id)}
-                                >
-                                  {cancellingOrderId === o.id ? 'Cancelling...' : 'Cancel Order'}
-                                </button>
-                              )}
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-              </div>
-
-              <div className="section-header-flex">
-                <h3>Bio-CNG Cylinder Orders</h3>
-                <span className="count-tag">{orders.length} Orders</span>
+                <button type="button" className="tbl-btn approve" onClick={() => setActiveTab('track-orders')}>
+                  Track by Order ID
+                </button>
               </div>
               {orders.length === 0 ? (
                 <div className="empty-state-box">
-                  <h3>No Cylinder Orders Found</h3>
-                  <p>Visit Purchase Biogas to book clean bio-CNG cylinders.</p>
+                  <h3>No Orders Found</h3>
+                  <p>Visit Biogas Store or Fertilizer Store to place your first order.</p>
                 </div>
               ) : (
                 <div className="orders-list-grid">
                   {orders.map((order) => (
-                    <OrderCard key={order.id} order={order} />
+                    <OrderCard
+                      key={order.id}
+                      order={order}
+                      onCancelOrder={handleCancelOrder}
+                      isCancelling={cancellingOrderId === order.id}
+                    />
                   ))}
                 </div>
               )}
             </div>
           )}
 
-          {/* Purchase Biogas */}
-          {activeTab === 'purchase' && (
-            <PurchasePage
-              key={`${user.location}-${user.phone}`}
-              onPurchaseSuccess={handlePurchaseSuccess}
-              defaultAddress={user.location}
-              defaultPhone={user.phone}
-              pricePerKg={pricePerKg}
-              isSubmitting={isSubmittingOrder}
+          {/* 9. Track Orders */}
+          {activeTab === 'track-orders' && (
+            <TrackOrdersSection
+              orders={orders}
+              onCancelOrder={handleCancelOrder}
+              cancellingOrderId={cancellingOrderId}
+              onToast={showToast}
             />
           )}
 
-          {/* Tracker */}
+          {/* 10. Biogas Tracker */}
           {activeTab === 'tracker' && (
             <div className="page-section">
               <div className="section-header">
                 <div>
-                  <h2>Circular Waste & Biogas Tracker</h2>
+                  <h2>Circular Waste &amp; Biogas Tracker</h2>
                   <p>Verified organic waste conversion, estimated biogas yield, and timeline.</p>
                 </div>
               </div>
@@ -747,7 +656,7 @@ export default function Users({ authUser, onLogout }) {
             <div className="page-section">
               <div className="section-header">
                 <div>
-                  <h2>Profile Settings & Environmental Impact</h2>
+                  <h2>Profile Settings &amp; Environmental Impact</h2>
                   <p>Manage your account details and review your verified bio-energy contribution.</p>
                 </div>
               </div>
@@ -772,12 +681,12 @@ export default function Users({ authUser, onLogout }) {
                     <span className="p-stat-val">{user.verifiedWasteKg || 0} kg</span>
                   </div>
                   <div className="p-stat">
-                    <span className="p-stat-lbl">Est. Biogas Yield</span>
-                    <span className="p-stat-val">{user.biogasGenerated || 0} kg</span>
+                    <span className="p-stat-lbl">Available Points</span>
+                    <span className="p-stat-val">{(user.points || 0).toLocaleString()} pts</span>
                   </div>
                   <div className="p-stat">
-                    <span className="p-stat-lbl">Total Earned</span>
-                    <span className="p-stat-val text-emerald">₹{(user.totalEarnedAmount || 0).toLocaleString()}</span>
+                    <span className="p-stat-lbl">Equivalent Rupee Balance</span>
+                    <span className="p-stat-val text-emerald">₹{equivalentRupees.toLocaleString()}</span>
                   </div>
                 </div>
               </div>

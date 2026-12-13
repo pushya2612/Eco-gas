@@ -15,12 +15,9 @@ import {
   logoutUser,
 } from './controllers/authController.js';
 import {
-  addOrder,
   buildDailySeries,
   buildMonthlySeries,
-  formatDate,
   getUserDashboard,
-  redeemPoints,
 } from './controllers/userController.js';
 import {
   cancelCollection,
@@ -45,13 +42,16 @@ import {
   addProductReview,
   adminCreateProduct,
   adminGetOrders,
+  adminTrackOrder,
   adminUpdateOrderStatus,
   adminUpdateProduct,
-  cancelFertilizerOrder,
-  createFertilizerOrder,
+  cancelMyOrder,
+  createOrder,
   ensureInitialFertilizers,
-  getMyFertilizerOrders,
+  getMyOrders,
   getProducts,
+  serializeOrder,
+  trackMyOrder,
 } from './controllers/storeController.js';
 import {
   adminGetConversations,
@@ -68,10 +68,9 @@ import {
 } from './controllers/notificationController.js';
 import User from './models/User.js';
 import Collection from './models/Collection.js';
-import Booking from './models/Booking.js';
+import Order from './models/Order.js';
 import Setting from './models/Setting.js';
 import WithdrawalRequest from './models/WithdrawalRequest.js';
-import FertilizerOrder from './models/FertilizerOrder.js';
 import SupportConversation from './models/SupportConversation.js';
 import Notification from './models/Notification.js';
 import { protect } from './middleware/authMiddleware.js';
@@ -113,7 +112,7 @@ app.use(express.json({ limit: '1mb' }));
 app.use(express.urlencoded({ extended: true, limit: '1mb' }));
 app.use(rateLimit({
   windowMs: 15 * 60 * 1000,
-  limit: 600,
+  limit: 800,
   standardHeaders: true,
   legacyHeaders: false,
 }));
@@ -154,23 +153,22 @@ app.patch('/api/notifications/:id/read', protect, markNotificationRead);
 // Collection Scheduling Availability
 app.get('/api/collections/availability', protect, getAvailability);
 
-// User-Only Biowaste Submission, Collection Scheduling & Wallet Routes
-app.get('/api/users/dashboard', protect, getUserDashboard);
+// Customer-Only Biowaste Submission, Collection Scheduling & Wallet Routes
+app.get('/api/users/dashboard', protect, requireUser, getUserDashboard);
 app.post('/api/users/contributions', protect, requireUser, uploadWasteImage, submitBiowaste);
 app.get('/api/users/collections', protect, requireUser, getMyCollections);
 app.patch('/api/users/collections/:id/reschedule', protect, requireUser, requestReschedule);
 app.patch('/api/users/collections/:id/cancel', protect, requireUser, cancelCollection);
 app.get('/api/users/wallet', protect, requireUser, getWalletSummary);
 app.post('/api/users/withdrawals', protect, requireUser, requestWithdrawal);
-app.post('/api/users/orders', protect, requireUser, addOrder);
-app.post('/api/users/rewards/redeem', protect, requireUser, redeemPoints);
 
-// EcoGas Organic Fertilizer Store Routes
+// EcoGas Biogas & Fertilizer Store + Unified Order Routes
 app.get('/api/store/products', protect, getProducts);
 app.post('/api/store/products/:id/reviews', protect, requireUser, addProductReview);
-app.post('/api/store/orders', protect, requireUser, createFertilizerOrder);
-app.get('/api/store/orders', protect, requireUser, getMyFertilizerOrders);
-app.patch('/api/store/orders/:id/cancel', protect, requireUser, cancelFertilizerOrder);
+app.post('/api/store/orders', protect, requireUser, createOrder);
+app.get('/api/store/orders', protect, requireUser, getMyOrders);
+app.get('/api/store/orders/track/:orderId', protect, requireUser, trackMyOrder);
+app.patch('/api/store/orders/:id/cancel', protect, requireUser, cancelMyOrder);
 
 // Customer Care Support Messaging Routes
 app.get('/api/support/conversations', protect, requireUser, getMyConversations);
@@ -178,7 +176,7 @@ app.post('/api/support/conversations', protect, requireUser, createConversation)
 app.post('/api/support/conversations/:id/messages', protect, replyToConversation);
 app.patch('/api/support/conversations/:id/read', protect, markConversationRead);
 
-const asAdminUser = (user) => ({
+const asCustomerRow = (user, pointsPerRupee = 100) => ({
   id: user._id.toString(),
   firstName: user.firstName || user.name,
   name: user.firstName || user.name,
@@ -190,38 +188,43 @@ const asAdminUser = (user) => ({
   waste: user.wasteAdded ?? 0,
   verifiedWasteKg: user.verifiedWasteKg ?? 0,
   points: user.points ?? 0,
-  walletBalance: +(user.walletBalance ?? 0).toFixed(2),
-  totalEarnedAmount: +(user.totalEarnedAmount ?? 0).toFixed(2),
+  reservedPoints: user.reservedPoints ?? 0,
+  equivalentRupees: +(Number(user.points || 0) / pointsPerRupee).toFixed(2),
+  totalPointsEarned: user.totalPointsEarned ?? 0,
+  totalPointsRedeemed: user.totalPointsRedeemed ?? 0,
   totalPaidAmount: +(user.totalPaidAmount ?? 0).toFixed(2),
   status: user.status,
+  createdAt: user.createdAt,
 });
 
 // Protected Admin Routes (JWT + role === 'admin' enforced server-side)
+// Strictly excludes administrator accounts from all customer lists, counts, and stats.
 app.get('/api/admin/dashboard', protect, requireAdmin, async (req, res, next) => {
   try {
     const [
-      users,
+      customers,
       contributions,
-      deliveries,
+      orders,
       setting,
       withdrawals,
-      fertilizerOrders,
       supportConversations,
       unreadNotifications,
     ] = await Promise.all([
-      User.find().sort({ createdAt: -1 }).lean(),
+      User.find({ role: 'user' }).sort({ createdAt: -1 }).lean(),
       Collection.find().sort({ createdAt: -1 }).limit(300).lean(),
-      Booking.find().sort({ createdAt: -1 }).limit(100).lean(),
+      Order.find().sort({ createdAt: -1 }).limit(200).lean(),
       Setting.findOneAndUpdate(
         { key: 'global_settings' },
         { $setOnInsert: { key: 'global_settings' } },
         { upsert: true, new: true, setDefaultsOnInsert: true },
       ).lean(),
       WithdrawalRequest.find().lean(),
-      FertilizerOrder.find().lean(),
       SupportConversation.find().select('status unreadByAdmin').lean(),
       Notification.countDocuments({ audience: 'admin', read: false }),
     ]);
+
+    const pointsPerRupee = Math.max(1, Number(setting?.pointsPerRupee || 100));
+    const minWithdrawalRupees = Math.max(50, Number(setting?.minWithdrawalRupees || 50));
 
     const nonCancelledContributions = contributions.filter(
       (item) => item.collectionStatus !== 'Cancelled',
@@ -254,12 +257,10 @@ app.get('/api/admin/dashboard', protect, requireAdmin, async (req, res, next) =>
       (sum, item) => sum + Number(item.pointsEarned ?? 0),
       0,
     );
-    const totalRewardsEarned = contributions.reduce(
-      (sum, item) => sum + Number(item.cashRewardAmount ?? 0),
-      0,
-    );
+    const totalOutstandingRewardValue = +customers
+      .reduce((sum, u) => sum + Number(u.points || 0) / pointsPerRupee, 0)
+      .toFixed(2);
 
-    // Waste collected by category (both submitted & verified)
     const categoryTotals = {};
     for (const item of nonCancelledContributions) {
       const cat = item.wasteType || 'Other Organic Waste';
@@ -278,8 +279,14 @@ app.get('/api/admin/dashboard', protect, requireAdmin, async (req, res, next) =>
       .filter((w) => w.status === 'Paid')
       .reduce((s, w) => s + Number(w.amount || 0), 0);
 
-    const pendingDeliveries = deliveries.filter(
-      (item) => !['Delivered', 'Cancelled'].includes(item.status),
+    const biogasOrders = orders.filter(
+      (o) => o.orderCategory === 'Biogas' || o.items?.some((i) => i.productType === 'biogas'),
+    );
+    const fertilizerOrders = orders.filter(
+      (o) => o.orderCategory === 'Fertilizer' || o.items?.some((i) => i.productType === 'fertilizer'),
+    );
+    const pendingDeliveries = orders.filter(
+      (item) => !['Delivered', 'Cancelled'].includes(item.deliveryStatus),
     ).length;
 
     const totalScheduledCollections = contributions.filter(
@@ -302,27 +309,26 @@ app.get('/api/admin/dashboard', protect, requireAdmin, async (req, res, next) =>
       unreadNotifications,
       unreadSupport,
       stats: {
-        totalUsers: users.filter((u) => u.role === 'user').length,
-        totalAccounts: users.length,
+        totalUsers: customers.length,
         totalWasteSubmitted: Number(totalWasteSubmitted.toFixed(1)),
         totalWasteCollected: Number(totalVerifiedWaste.toFixed(1)),
         biogasProduced: Number(biogasProduced.toFixed(1)),
         fertilizerProduced: Number(fertilizerProduced.toFixed(1)),
         pointsDistributed: Math.round(pointsDistributed),
-        totalRewardsEarned: Number(totalRewardsEarned.toFixed(2)),
+        totalOutstandingRewardValue,
         totalWithdrawalsRequested: Number(totalWithdrawalsRequested.toFixed(2)),
         totalPaymentsCompleted: Number(totalPaymentsCompleted.toFixed(2)),
+        totalOrders: orders.length,
+        totalBiogasOrders: biogasOrders.length,
         totalFertilizerOrders: fertilizerOrders.length,
+        pendingDeliveries,
         totalSupportQueries,
         pendingSupportQueries,
         totalScheduledCollections,
         pendingCollections,
         completedCollections,
         missedCollections,
-        totalOrders: deliveries.length,
-        pendingDeliveries,
         pendingContributions: contributions.filter((item) => item.status === 'Pending').length,
-        activeDeliveries: pendingDeliveries,
       },
       wasteByCategory: Object.values(categoryTotals),
       productionMetrics: {
@@ -334,7 +340,8 @@ app.get('/api/admin/dashboard', protect, requireAdmin, async (req, res, next) =>
       monthlyProduction: buildMonthlySeries(contributions, true),
       settings: {
         rewardRate: setting?.rewardRate ?? 150,
-        pointsPerRupee: setting?.pointsPerRupee ?? 100,
+        pointsPerRupee,
+        minWithdrawalRupees,
         biogasYieldFactor: setting?.biogasYieldFactor ?? 0.3,
         fertilizerYieldFactor: setting?.fertilizerYieldFactor ?? 0.45,
         pricePerKg: setting?.pricePerKg ?? 80,
@@ -342,127 +349,65 @@ app.get('/api/admin/dashboard', protect, requireAdmin, async (req, res, next) =>
         wasteRates: normalizeWasteRates(setting),
         collectionScheduleConfig: normalizeScheduleConfig(setting),
       },
-      contributions: contributions.slice(0, 100).map((item) => ({
-        id: item._id.toString(),
-        submissionCode: item.submissionCode || item._id.toString().slice(-6).toUpperCase(),
-        user: item.userName || 'Member',
-        waste: item.wasteType,
-        quantity: item.quantity,
-        actualQuantity: item.actualQuantity,
-        date: item.collectionDate,
-        scheduledDateStr: item.scheduledDateStr,
-        timeSlot: item.timeSlot,
-        location: item.location,
-        status: item.status,
-        collectionStatus: item.collectionStatus || 'Pending Confirmation',
-        points: item.pointsEarned || 0,
-        cashRewardAmount: item.cashRewardAmount || 0,
-        rewardCredited: Boolean(item.rewardCredited),
-        imageUrl: item.imageUrl || '',
-        description: item.description || '',
-        adminRemarks: item.adminRemarks || '',
-      })),
-      deliveries: deliveries.map((item) => ({
-        id: item.bookingId,
-        user: item.userName || 'Member',
-        quantity: item.quantity,
-        amount: item.amount,
-        destination: item.deliveryAddress,
-        date: item.createdAt,
-        status: item.status,
-      })),
-      users: users.map(asAdminUser),
+      deliveries: biogasOrders.slice(0, 50).map(serializeOrder),
+      users: customers.map((u) => asCustomerRow(u, pointsPerRupee)),
     });
   } catch (error) {
     return next(error);
   }
 });
 
-app.patch('/api/admin/settings', protect, requireAdmin, async (req, res, next) => {
-  try {
-    const rewardRate = Number(req.body.reward_rate ?? req.body.rewardRate);
-    const pointsPerRupee = Number(req.body.points_per_rupee ?? req.body.pointsPerRupee);
-
-    if (!Number.isFinite(rewardRate) || rewardRate <= 0 ||
-        !Number.isFinite(pointsPerRupee) || pointsPerRupee <= 0) {
-      return res.status(400).json({
-        success: false,
-        message: 'Reward rate and points per rupee must be positive numbers.',
-        detail: 'Reward rate and points per rupee must be positive numbers.',
-      });
-    }
-
-    const settings = await Setting.findOneAndUpdate(
-      { key: 'global_settings' },
-      { $set: { rewardRate, pointsPerRupee } },
-      { upsert: true, new: true, runValidators: true },
-    );
-    return res.json({ success: true, settings });
-  } catch (error) {
-    return next(error);
-  }
-});
-
-// Admin Waste & Collection Scheduling Management
+// Admin Waste & Collection Scheduling Management (Combined Single Page APIs)
 app.get('/api/admin/collections', protect, requireAdmin, getAdminCollections);
 app.patch('/api/admin/collections/:id/verify', protect, requireAdmin, verifyAndManageCollection);
 app.patch('/api/admin/collections/:id/reschedule-decision', protect, requireAdmin, decideReschedule);
 app.patch('/api/admin/schedule-config', protect, requireAdmin, updateAdminConfig);
-app.patch('/api/admin/contributions/:id', protect, requireAdmin, verifyAndManageCollection);
 
-// Admin UPI Withdrawal Management
+// Admin Finance & Wallet Management
 app.get('/api/admin/withdrawals', protect, requireAdmin, getAdminWithdrawals);
 app.patch('/api/admin/withdrawals/:id', protect, requireAdmin, processWithdrawal);
 
-// Admin Fertilizer Store & Order Management
+// Admin Unified Order & Store Catalog Management
+app.get('/api/admin/orders', protect, requireAdmin, adminGetOrders);
+app.get('/api/admin/orders/track/:orderId', protect, requireAdmin, adminTrackOrder);
+app.patch('/api/admin/orders/:id/status', protect, requireAdmin, adminUpdateOrderStatus);
 app.post('/api/admin/store/products', protect, requireAdmin, uploadFertilizerImage, adminCreateProduct);
 app.patch('/api/admin/store/products/:id', protect, requireAdmin, uploadFertilizerImage, adminUpdateProduct);
-app.get('/api/admin/store/orders', protect, requireAdmin, adminGetOrders);
-app.patch('/api/admin/store/orders/:id/status', protect, requireAdmin, adminUpdateOrderStatus);
 
 // Admin Customer Care Support Management
 app.get('/api/admin/support/conversations', protect, requireAdmin, adminGetConversations);
 app.patch('/api/admin/support/conversations/:id/status', protect, requireAdmin, adminUpdateConversationStatus);
 
-// Admin Biogas Cylinder Deliveries & Users
-const DELIVERY_STATUSES = ['Order Placed', 'Processing', 'Dispatched', 'Out for Delivery', 'Delivered', 'Cancelled'];
+// Admin Customer Management (Strictly Customers: role === 'user')
 const USER_STATUSES = ['Active', 'Suspended', 'Deactivated'];
 
-const buildTimelineForStatus = (status) => {
-  const steps = ['Order Placed', 'Processing', 'Dispatched', 'Out for Delivery', 'Delivered'];
-  const targetIdx = steps.indexOf(status);
-  const nowLabel = formatDate(Date.now());
-  return steps.map((step, idx) => ({
-    step,
-    done: targetIdx >= 0 && idx <= targetIdx,
-    time: targetIdx >= 0 && idx <= targetIdx ? (idx === targetIdx ? 'Updated' : nowLabel) : 'Pending',
-  }));
-};
-
-app.patch('/api/admin/deliveries/:id', protect, requireAdmin, async (req, res, next) => {
+app.get('/api/admin/users', protect, requireAdmin, async (req, res, next) => {
   try {
-    const nextStatus = req.body?.status;
-    if (!DELIVERY_STATUSES.includes(nextStatus)) {
-      return res.status(400).json({
-        success: false,
-        message: 'Invalid delivery status.',
-        detail: 'Invalid delivery status.',
-      });
-    }
+    const search = String(req.query.search || '').trim();
+    const status = String(req.query.status || '').trim();
+    const setting = await Setting.findOne({ key: 'global_settings' }).lean();
+    const pointsPerRupee = Math.max(1, Number(setting?.pointsPerRupee || 100));
 
-    const booking = await Booking.findOneAndUpdate(
-      { bookingId: req.params.id },
-      { $set: { status: nextStatus, timeline: buildTimelineForStatus(nextStatus) } },
-      { new: true, runValidators: true },
-    );
-    if (!booking) {
-      return res.status(404).json({
-        success: false,
-        message: 'Delivery not found.',
-        detail: 'Delivery not found.',
-      });
-    }
-    return res.json({ success: true, delivery: booking });
+    const filter = {
+      role: 'user',
+      ...(status && status !== 'All' ? { status } : {}),
+      ...(search
+        ? {
+            $or: [
+              { firstName: { $regex: search, $options: 'i' } },
+              { name: { $regex: search, $options: 'i' } },
+              { username: { $regex: search, $options: 'i' } },
+              { phone: { $regex: search, $options: 'i' } },
+            ],
+          }
+        : {}),
+    };
+
+    const customers = await User.find(filter).sort({ createdAt: -1 }).lean();
+    return res.json({
+      success: true,
+      users: customers.map((u) => asCustomerRow(u, pointsPerRupee)),
+    });
   } catch (error) {
     return next(error);
   }
@@ -474,32 +419,28 @@ app.patch('/api/admin/users/:id', protect, requireAdmin, async (req, res, next) 
     if (!USER_STATUSES.includes(nextStatus)) {
       return res.status(400).json({
         success: false,
-        message: 'Invalid user status.',
-        detail: 'Invalid user status.',
+        message: 'Invalid customer status.',
+        detail: 'Invalid customer status.',
       });
     }
 
-    if (req.params.id === req.user._id.toString() && nextStatus !== 'Active') {
-      return res.status(400).json({
-        success: false,
-        message: 'You cannot suspend or deactivate your own administrator account.',
-        detail: 'You cannot suspend or deactivate your own administrator account.',
-      });
-    }
-
-    const user = await User.findByIdAndUpdate(
-      req.params.id,
+    const customer = await User.findOneAndUpdate(
+      { _id: req.params.id, role: 'user' },
       { $set: { status: nextStatus } },
       { new: true, runValidators: true },
     );
-    if (!user) {
+
+    if (!customer) {
       return res.status(404).json({
         success: false,
-        message: 'User not found.',
-        detail: 'User not found.',
+        message: 'Customer account not found.',
+        detail: 'Customer account not found.',
       });
     }
-    return res.json({ success: true, user: asAdminUser(user) });
+
+    const setting = await Setting.findOne({ key: 'global_settings' }).lean();
+    const pointsPerRupee = Math.max(1, Number(setting?.pointsPerRupee || 100));
+    return res.json({ success: true, user: asCustomerRow(customer, pointsPerRupee) });
   } catch (error) {
     return next(error);
   }
@@ -515,6 +456,17 @@ const start = async () => {
   await ensureInitialFertilizers();
   server = app.listen(port, () => {
     console.log(`[Server] EcoGas API listening on http://localhost:${port}`);
+  });
+  server.on('error', async (err) => {
+    if (err?.code === 'EADDRINUSE') {
+      console.error(
+        `[Server] Port ${port} is already in use. Another backend instance is already running on http://localhost:${port}. Stop it or change PORT in .env.`,
+      );
+    } else {
+      console.error(`[Server] HTTP server error (${err?.name}: ${err?.message}).`);
+    }
+    await closeDB();
+    process.exit(1);
   });
 };
 

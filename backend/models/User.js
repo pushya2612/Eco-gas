@@ -72,6 +72,21 @@ const userSchema = new mongoose.Schema(
       default: 0,
       min: 0,
     },
+    reservedPoints: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+    totalPointsEarned: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+    totalPointsRedeemed: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
     purchases: {
       type: Number,
       default: 0,

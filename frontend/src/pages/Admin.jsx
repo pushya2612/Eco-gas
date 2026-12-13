@@ -6,10 +6,12 @@ import StatCard from '../components/StatCard.jsx';
 import Notification from '../components/Notification.jsx';
 import AdminCollectionsPanel from '../components/AdminCollectionsPanel.jsx';
 import AdminWithdrawalsPanel from '../components/AdminWithdrawalsPanel.jsx';
+import AdminOrdersPanel from '../components/AdminOrdersPanel.jsx';
 import AdminStorePanel from '../components/AdminStorePanel.jsx';
 import SupportSection from '../components/SupportSection.jsx';
 import NotificationsPanel from '../components/NotificationsPanel.jsx';
 import {
+  ORDER_TIMELINE_STEPS,
   initialAdminStats,
   initialProductionMetrics,
   productionMonthlyData,
@@ -29,9 +31,9 @@ export default function Admin({ authUser, onLogout }) {
   const [settings, setSettings] = useState(null);
   const [deliveries, setDeliveries] = useState([]);
   const [users, setUsers] = useState([]);
+  const [userSearch, setUserSearch] = useState('');
   const [unreadNotifications, setUnreadNotifications] = useState(0);
   const [unreadSupport, setUnreadSupport] = useState(0);
-  const [accessDenied, setAccessDenied] = useState(false);
 
   const showToast = useCallback((message, type = 'success') => {
     setToast({ message, type });
@@ -45,18 +47,9 @@ export default function Admin({ authUser, onLogout }) {
     };
   }, []);
 
-  useEffect(() => {
-    const denyAdminAccess = () => setAccessDenied(true);
-    window.addEventListener('ecogas:admin-forbidden', denyAdminAccess);
-    return () => window.removeEventListener('ecogas:admin-forbidden', denyAdminAccess);
-  }, []);
-
   const refreshDashboard = useCallback(() => {
-    if (accessDenied) return Promise.resolve();
     return api.getAdminDashboard().then((dashboard) => {
-      if (dashboard?.stats) {
-        setStats((prev) => ({ ...prev, ...dashboard.stats }));
-      }
+      if (dashboard?.stats) setStats((prev) => ({ ...prev, ...dashboard.stats }));
       if (Array.isArray(dashboard?.wasteByCategory)) setWasteByCategory(dashboard.wasteByCategory);
       if (dashboard?.productionMetrics) setProductionMetrics(dashboard.productionMetrics);
       if (Array.isArray(dashboard?.dailyProduction)) setDailyProduction(dashboard.dailyProduction);
@@ -71,10 +64,9 @@ export default function Admin({ authUser, onLogout }) {
         onLogout();
         return;
       }
-      if (error.status === 403) return;
       showToast(error.message || 'Unable to load admin dashboard from server.', 'error');
     });
-  }, [accessDenied, onLogout, showToast]);
+  }, [onLogout, showToast]);
 
   useEffect(() => {
     const refreshWhenVisible = () => {
@@ -90,15 +82,11 @@ export default function Admin({ authUser, onLogout }) {
     };
   }, [refreshDashboard]);
 
-  const handleSaveLegacySettings = async (rate, pValue) => {
-    await api.updateSettings({ rewardRate: rate, pointsPerRupee: pValue });
-  };
-
   const handleDeliveryStatusChange = async (orderId, newStatus) => {
     try {
-      await api.updateDelivery(orderId, newStatus);
+      await api.adminUpdateOrderStatus(orderId, { deliveryStatus: newStatus });
       await refreshDashboard();
-      showToast(`Order #${orderId} status changed to "${newStatus}"!`, 'success');
+      showToast(`Biogas delivery updated to "${newStatus}"!`, 'success');
     } catch (error) {
       showToast(error.message || 'Could not update delivery status.', 'error');
     }
@@ -112,9 +100,9 @@ export default function Admin({ authUser, onLogout }) {
     api.updateUser(userId, nextStatus)
       .then(() => {
         setUsers((prev) => prev.map((u) => (u.id === userId ? { ...u, status: nextStatus } : u)));
-        showToast(`User ${target.name} status updated to ${nextStatus}.`, 'success');
+        showToast(`Customer ${target.name} status updated to ${nextStatus}.`, 'success');
       })
-      .catch((error) => showToast(error.message || 'Could not update user status.', 'error'));
+      .catch((error) => showToast(error.message || 'Could not update customer status.', 'error'));
   };
 
   const handleExportReport = () => {
@@ -126,7 +114,7 @@ export default function Admin({ authUser, onLogout }) {
       assumptions: {
         biogasYieldFactorKgPerKg: settings?.biogasYieldFactor ?? 0.3,
         fertilizerYieldFactorKgPerKg: settings?.fertilizerYieldFactor ?? 0.45,
-        note: 'Estimated figures derived exclusively from verified, suitable organic waste.',
+        pointsPerRupee: settings?.pointsPerRupee ?? 100,
       },
     };
     const blob = new Blob([JSON.stringify(report, null, 2)], { type: 'application/json' });
@@ -143,17 +131,15 @@ export default function Admin({ authUser, onLogout }) {
   const maxMonthlyWaste = Math.max(100, ...monthlyProduction.map((d) => Number(d.waste || 0)));
   const maxMonthlyBiogas = Math.max(50, ...monthlyProduction.map((d) => Number(d.biogas || 0)));
 
-  if (accessDenied) {
+  const filteredCustomers = users.filter((u) => {
+    if (!userSearch.trim()) return true;
+    const q = userSearch.trim().toLowerCase();
     return (
-      <div className="login-wrapper">
-        <div className="login-card">
-          <h1>Access denied</h1>
-          <p>Your account is no longer authorized to access administrator functions.</p>
-          <button type="button" className="green-btn" onClick={onLogout}>Sign out</button>
-        </div>
-      </div>
+      (u.name || '').toLowerCase().includes(q) ||
+      (u.username || '').toLowerCase().includes(q) ||
+      (u.phone || '').toLowerCase().includes(q)
     );
-  }
+  });
 
   return (
     <div className="app-layout">
@@ -182,30 +168,29 @@ export default function Admin({ authUser, onLogout }) {
         />
 
         <main className="page-body">
-          {/* 1. Analytics Dashboard */}
+          {/* A1. Analytics Dashboard */}
           {activeTab === 'dashboard' && (
             <div className="dashboard-content-flow">
               <section className="welcome-banner admin-theme">
                 <div className="welcome-text-wrap">
                   <h2>EcoGas Central Management Console</h2>
                   <p>
-                    Live Database Analytics • Yield Estimates: <strong>{settings?.biogasYieldFactor ?? 0.3} kg biogas</strong> &amp; <strong>{settings?.fertilizerYieldFactor ?? 0.45} kg fertilizer</strong> per kg verified waste
+                    Conversion: <strong>{settings?.pointsPerRupee ?? 100} pts = ₹1</strong> • Yield Estimates: <strong>{settings?.biogasYieldFactor ?? 0.3} kg biogas</strong> &amp; <strong>{settings?.fertilizerYieldFactor ?? 0.45} kg fertilizer</strong> per kg verified waste
                   </p>
                 </div>
                 <div className="banner-quick-badge">
-                  <span className="badge-pill admin">Admin Access</span>
+                  <span className="badge-pill admin">Admin Console</span>
                   <span className="badge-stat">Pending Pickups: {stats.pendingCollections}</span>
                 </div>
               </section>
 
-              {/* Comprehensive Analytics Cards */}
               <section className="stats-cards-grid-6">
-                <StatCard title="Registered Users" value={stats.totalUsers} subtitle="Active user accounts" color="blue" />
-                <StatCard title="Waste Submitted" value={`${stats.totalWasteSubmitted} kg`} subtitle="Estimated by users" color="cyan" />
+                <StatCard title="Registered Customers" value={stats.totalUsers} subtitle="Excludes admin accounts" color="blue" />
+                <StatCard title="Waste Submitted" value={`${stats.totalWasteSubmitted} kg`} subtitle="Estimated by customers" color="cyan" />
                 <StatCard title="Verified Waste" value={`${stats.totalWasteCollected} kg`} subtitle="Suitable verified input" color="emerald" />
                 <StatCard title="Est. Biogas Output" value={`${stats.biogasProduced} kg`} subtitle="Estimated from verified waste" color="amber" />
                 <StatCard title="Est. Fertilizer Output" value={`${stats.fertilizerProduced} kg`} subtitle="Estimated bio-manure" color="purple" />
-                <StatCard title="Rewards Earned" value={`₹${stats.totalRewardsEarned}`} subtitle={`Paid: ₹${stats.totalPaymentsCompleted}`} color="rose" />
+                <StatCard title="Points Distributed" value={stats.pointsDistributed.toLocaleString()} subtitle={`Outstanding: ₹${stats.totalOutstandingRewardValue}`} color="rose" />
               </section>
 
               <section className="stats-cards-grid">
@@ -216,9 +201,9 @@ export default function Admin({ authUser, onLogout }) {
                   color="amber"
                 />
                 <StatCard
-                  title="Fertilizer Orders"
-                  value={stats.totalFertilizerOrders}
-                  subtitle="EcoGas Organic Store"
+                  title="Total Orders"
+                  value={stats.totalOrders}
+                  subtitle={`Biogas: ${stats.totalBiogasOrders} • Fertilizer: ${stats.totalFertilizerOrders}`}
                   color="emerald"
                 />
                 <StatCard
@@ -235,7 +220,6 @@ export default function Admin({ authUser, onLogout }) {
                 />
               </section>
 
-              {/* Waste by Category & Monthly Production */}
               <div className="dashboard-columns-grid">
                 <div className="tracker-card">
                   <div className="card-header-flex">
@@ -324,47 +308,200 @@ export default function Admin({ authUser, onLogout }) {
             </div>
           )}
 
-          {/* 2. Waste Management */}
+          {/* A2. Reports */}
+          {activeTab === 'reports' && (
+            <div className="page-section">
+              <div className="section-header">
+                <div>
+                  <h2>Reports &amp; Environmental Audits</h2>
+                  <p>Export live sustainability compliance records computed from MongoDB.</p>
+                </div>
+              </div>
+              <div className="tracker-card">
+                <div className="reports-summary-box">
+                  <h4>Environmental Audit Snapshot (Estimates from Verified Suitable Waste)</h4>
+                  <ul className="reports-list">
+                    <li>Total Verified Waste Processed: <strong>{stats.totalWasteCollected.toLocaleString()} kg</strong></li>
+                    <li>Estimated Biogas Output: <strong>{stats.biogasProduced.toLocaleString()} kg</strong></li>
+                    <li>Estimated Organic Fertilizer Output: <strong>{stats.fertilizerProduced.toLocaleString()} kg</strong></li>
+                    <li>Total Methane Prevented (Est.): <strong>{(stats.totalWasteCollected * 0.65).toFixed(1)} m³</strong></li>
+                    <li>Total Points Issued: <strong>{stats.pointsDistributed.toLocaleString()} pts</strong></li>
+                    <li>Total Completed UPI Payouts: <strong>₹{stats.totalPaymentsCompleted.toLocaleString()}</strong></li>
+                  </ul>
+                  <button type="button" className="save-settings-btn mt-20" onClick={handleExportReport}>
+                    <span>Export ESG Compliance Report (JSON)</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* A3. Notifications */}
+          {activeTab === 'notifications' && (
+            <NotificationsPanel
+              onUnreadChange={setUnreadNotifications}
+              onToast={showToast}
+            />
+          )}
+
+          {/* B. Combined Waste Management & Collection Scheduling (ONE dedicated page) */}
           {activeTab === 'waste-management' && (
             <AdminCollectionsPanel
-              mode="waste"
-              scheduleConfig={settings?.collectionScheduleConfig}
-              onDashboardRefresh={refreshDashboard}
-              onToast={showToast}
-            />
-          )}
-
-          {/* 3. Collection Scheduling Management */}
-          {activeTab === 'collection-scheduling' && (
-            <AdminCollectionsPanel
               key={JSON.stringify(settings?.collectionScheduleConfig || {})}
-              mode="scheduling"
               scheduleConfig={settings?.collectionScheduleConfig}
               onDashboardRefresh={refreshDashboard}
               onToast={showToast}
             />
           )}
 
-          {/* 4. Reward Rates & UPI Withdrawals */}
-          {activeTab === 'rewards-upi' && (
+          {/* C. Finance & Wallet (4 dedicated pages) */}
+          {activeTab === 'wallet-overview' && (
             <AdminWithdrawalsPanel
-              key={JSON.stringify(settings || {})}
+              key="wallet-overview"
+              view="overview"
               settings={settings}
-              onSaveLegacySettings={handleSaveLegacySettings}
+              onDashboardRefresh={refreshDashboard}
+              onToast={showToast}
+            />
+          )}
+          {activeTab === 'withdrawal-requests' && (
+            <AdminWithdrawalsPanel
+              key="withdrawal-requests"
+              view="requests"
+              settings={settings}
+              onDashboardRefresh={refreshDashboard}
+              onToast={showToast}
+            />
+          )}
+          {activeTab === 'payout-history' && (
+            <AdminWithdrawalsPanel
+              key="payout-history"
+              view="history"
+              settings={settings}
+              onDashboardRefresh={refreshDashboard}
+              onToast={showToast}
+            />
+          )}
+          {activeTab === 'conversion-settings' && (
+            <AdminWithdrawalsPanel
+              key={`conv-${JSON.stringify(settings || {})}`}
+              view="settings"
+              settings={settings}
               onDashboardRefresh={refreshDashboard}
               onToast={showToast}
             />
           )}
 
-          {/* 5. Fertilizer Store & Orders */}
-          {activeTab === 'store-management' && (
-            <AdminStorePanel
+          {/* D. Orders & Store (4 dedicated Order pages + Store Catalog) */}
+          {activeTab === 'all-orders' && (
+            <AdminOrdersPanel
+              key="all-orders"
+              view="all"
               onDashboardRefresh={refreshDashboard}
               onToast={showToast}
             />
           )}
+          {activeTab === 'track-orders' && (
+            <AdminOrdersPanel
+              key="track-orders"
+              view="track"
+              onDashboardRefresh={refreshDashboard}
+              onToast={showToast}
+            />
+          )}
+          {activeTab === 'biogas-purchases' && (
+            <AdminOrdersPanel
+              key="biogas-purchases"
+              view="biogas"
+              onDashboardRefresh={refreshDashboard}
+              onToast={showToast}
+            />
+          )}
+          {activeTab === 'fertilizer-purchases' && (
+            <AdminOrdersPanel
+              key="fertilizer-purchases"
+              view="fertilizer"
+              onDashboardRefresh={refreshDashboard}
+              onToast={showToast}
+            />
+          )}
+          {activeTab === 'store-catalog' && (
+            <AdminStorePanel onToast={showToast} />
+          )}
 
-          {/* 6. Customer Support Portal */}
+          {/* E1. Users (Strictly Customers — Admin accounts excluded on backend & UI) */}
+          {activeTab === 'users' && (
+            <div className="page-section">
+              <div className="section-header-flex">
+                <div>
+                  <h2>Customer Directory &amp; Accounts</h2>
+                  <p className="card-caption">Registered customer accounts only (administrators excluded).</p>
+                </div>
+                <input
+                  type="search"
+                  value={userSearch}
+                  onChange={(e) => setUserSearch(e.target.value)}
+                  placeholder="Search customer name, username, phone..."
+                  className="custom-form-input compact-search"
+                />
+              </div>
+              <div className="tracker-card">
+                {filteredCustomers.length === 0 ? (
+                  <p className="timeline-empty">No customer accounts found.</p>
+                ) : (
+                  <div className="table-responsive">
+                    <table className="custom-table">
+                      <thead>
+                        <tr>
+                          <th>Customer</th>
+                          <th>Username / Phone</th>
+                          <th className="text-right">Verified Waste</th>
+                          <th className="text-right">Points (Rupee Eq.)</th>
+                          <th>Status</th>
+                          <th>Action</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {filteredCustomers.map((u) => (
+                          <tr key={u.id}>
+                            <td>
+                              <strong>{u.name}</strong>
+                              <div className="text-dim small-text">{u.location}</div>
+                            </td>
+                            <td>
+                              <div>@{u.username}</div>
+                              <div className="text-dim small-text">{u.phone}</div>
+                            </td>
+                            <td className="text-right"><strong>{u.verifiedWasteKg} kg</strong></td>
+                            <td className="text-right">
+                              <span className="points-plus">{(u.points ?? 0).toLocaleString()} pts</span>
+                              <div className="text-dim small-text">₹{u.equivalentRupees ?? 0}</div>
+                            </td>
+                            <td>
+                              <span className={`status-badge-chip ${u.status === 'Active' ? 'chip-green' : 'chip-red'}`}>
+                                {u.status}
+                              </span>
+                            </td>
+                            <td>
+                              <button
+                                type="button"
+                                className="tbl-btn toggle"
+                                onClick={() => handleToggleUserStatus(u.id)}
+                              >
+                                {u.status === 'Active' ? 'Suspend' : 'Activate'}
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* E2. Customer Care Portal */}
           {activeTab === 'customer-care' && (
             <SupportSection
               role="admin"
@@ -373,7 +510,7 @@ export default function Admin({ authUser, onLogout }) {
             />
           )}
 
-          {/* 7. Production Estimates */}
+          {/* F1. Production Estimates */}
           {activeTab === 'production' && (
             <div className="page-section">
               <div className="section-header">
@@ -457,26 +594,26 @@ export default function Admin({ authUser, onLogout }) {
             </div>
           )}
 
-          {/* 8. Biogas Cylinder Deliveries */}
+          {/* F2. Biogas Deliveries (Uses unified Order database) */}
           {activeTab === 'deliveries' && (
             <div className="page-section">
               <div className="section-header">
                 <div>
-                  <h2>Bio-CNG Cylinder Delivery Management</h2>
-                  <p>Update dispatch status for cylinder orders.</p>
+                  <h2>Biogas Deliveries</h2>
+                  <p>Dispatch &amp; delivery management for clean bio-CNG orders from the unified Order database.</p>
                 </div>
               </div>
               <div className="tracker-card">
                 {deliveries.length === 0 ? (
-                  <p className="timeline-empty">No cylinder orders yet.</p>
+                  <p className="timeline-empty">No biogas orders placed yet.</p>
                 ) : (
                   <div className="table-responsive">
                     <table className="custom-table">
                       <thead>
                         <tr>
                           <th>Order ID</th>
-                          <th>User</th>
-                          <th>Quantity</th>
+                          <th>Customer</th>
+                          <th>Products</th>
                           <th>Amount</th>
                           <th>Destination</th>
                           <th>Update Status</th>
@@ -485,22 +622,21 @@ export default function Admin({ authUser, onLogout }) {
                       <tbody>
                         {deliveries.map((deliv) => (
                           <tr key={deliv.id}>
-                            <td><strong>{deliv.id}</strong></td>
-                            <td>{deliv.user}</td>
-                            <td>{deliv.quantity} kg</td>
-                            <td><strong>₹{deliv.amount}</strong></td>
-                            <td>{deliv.destination}</td>
+                            <td><strong>{deliv.orderId}</strong></td>
+                            <td>{deliv.customerName}</td>
+                            <td className="small-text">{deliv.productSummary}</td>
+                            <td><strong>₹{deliv.totalAmount}</strong></td>
+                            <td className="small-text">{deliv.deliveryAddress}</td>
                             <td>
                               <select
-                                value={deliv.status}
+                                value={deliv.deliveryStatus}
                                 onChange={(e) => handleDeliveryStatusChange(deliv.id, e.target.value)}
                                 className="status-select sel-green"
                               >
-                                <option value="Order Placed">Order Placed</option>
-                                <option value="Processing">Processing</option>
-                                <option value="Dispatched">Dispatched</option>
-                                <option value="Out for Delivery">Out for Delivery</option>
-                                <option value="Delivered">Delivered</option>
+                                {ORDER_TIMELINE_STEPS.map((st) => (
+                                  <option key={st} value={st}>{st}</option>
+                                ))}
+                                <option value="Cancelled">Cancelled</option>
                               </select>
                             </td>
                           </tr>
@@ -509,107 +645,6 @@ export default function Admin({ authUser, onLogout }) {
                     </table>
                   </div>
                 )}
-              </div>
-            </div>
-          )}
-
-          {/* 9. Users */}
-          {activeTab === 'users' && (
-            <div className="page-section">
-              <div className="section-header">
-                <div>
-                  <h2>User Directory &amp; Accounts</h2>
-                  <p>Manage registered users, verified waste volume, wallet balances, and account status.</p>
-                </div>
-              </div>
-              <div className="tracker-card">
-                <div className="table-responsive">
-                  <table className="custom-table">
-                    <thead>
-                      <tr>
-                        <th>Name</th>
-                        <th>Username / Phone</th>
-                        <th className="text-right">Verified Waste</th>
-                        <th className="text-right">Wallet</th>
-                        <th className="text-right">Points</th>
-                        <th>Status</th>
-                        <th>Action</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {users.map((u) => (
-                        <tr key={u.id}>
-                          <td>
-                            <strong>{u.name}</strong>
-                            <div className="text-dim small-text">{u.role}</div>
-                          </td>
-                          <td>
-                            <div>@{u.username}</div>
-                            <div className="text-dim small-text">{u.phone}</div>
-                          </td>
-                          <td className="text-right"><strong>{u.verifiedWasteKg} kg</strong></td>
-                          <td className="text-right"><strong>₹{u.walletBalance}</strong></td>
-                          <td className="text-right"><span className="points-plus">{(u.points ?? 0).toLocaleString()}</span></td>
-                          <td>
-                            <span className={`status-badge-chip ${u.status === 'Active' ? 'chip-green' : 'chip-red'}`}>
-                              {u.status}
-                            </span>
-                          </td>
-                          <td>
-                            {u.role !== 'admin' && (
-                              <button
-                                type="button"
-                                className="tbl-btn toggle"
-                                onClick={() => handleToggleUserStatus(u.id)}
-                              >
-                                {u.status === 'Active' ? 'Suspend' : 'Activate'}
-                              </button>
-                            )}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* 10. Notifications */}
-          {activeTab === 'notifications' && (
-            <NotificationsPanel
-              onUnreadChange={setUnreadNotifications}
-              onToast={showToast}
-            />
-          )}
-
-          {/* 11. Reports */}
-          {activeTab === 'reports' && (
-            <div className="page-section">
-              <div className="section-header">
-                <div>
-                  <h2>Reports &amp; Environmental Audits</h2>
-                  <p>Export live sustainability compliance records computed from MongoDB.</p>
-                </div>
-              </div>
-              <div className="tracker-card">
-                <div className="reports-summary-box">
-                  <h4>Environmental Audit Snapshot (Estimates from Verified Suitable Waste)</h4>
-                  <ul className="reports-list">
-                    <li>Total Verified Waste Processed: <strong>{stats.totalWasteCollected.toLocaleString()} kg</strong></li>
-                    <li>Estimated Biogas Output: <strong>{stats.biogasProduced.toLocaleString()} kg</strong></li>
-                    <li>Estimated Organic Fertilizer Output: <strong>{stats.fertilizerProduced.toLocaleString()} kg</strong></li>
-                    <li>Total Methane Prevented (Est.): <strong>{(stats.totalWasteCollected * 0.65).toFixed(1)} m³</strong></li>
-                    <li>Total Cash Rewards Credited: <strong>₹{stats.totalRewardsEarned.toLocaleString()}</strong></li>
-                  </ul>
-                  <button
-                    type="button"
-                    className="save-settings-btn mt-20"
-                    onClick={handleExportReport}
-                  >
-                    <span>Export ESG Compliance Report (JSON)</span>
-                  </button>
-                </div>
               </div>
             </div>
           )}

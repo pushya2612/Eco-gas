@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, resolveImageUrl } from '../api.js';
 
-export function AdminStorePanel({ onDashboardRefresh, onToast }) {
+export function AdminStorePanel({ onToast }) {
   const [products, setProducts] = useState([]);
-  const [orders, setOrders] = useState([]);
   const [loading, setLoading] = useState(true);
 
-  // Add/Edit Product Form
   const [editingId, setEditingId] = useState('');
+  const [productType, setProductType] = useState('fertilizer');
+  const [category, setCategory] = useState('Compost');
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [benefits, setBenefits] = useState('');
@@ -18,29 +18,23 @@ export function AdminStorePanel({ onDashboardRefresh, onToast }) {
   const [imageFile, setImageFile] = useState(null);
   const [isSaving, setIsSaving] = useState(false);
 
-  const loadStoreData = useCallback(() => {
-    return Promise.all([
-      api.getStoreProducts(true),
-      api.adminGetFertilizerOrders(),
-    ])
-      .then(([prodRes, ordRes]) => {
-        setProducts(prodRes.products || []);
-        setOrders(ordRes.orders || []);
-      })
+  const loadProducts = useCallback(() => {
+    return api.getStoreProducts({ all: true })
+      .then((res) => setProducts(res.products || []))
       .catch((error) => {
-        if (onToast) onToast(error.message || 'Could not load store management data.', 'error');
+        if (onToast) onToast(error.message || 'Could not load store catalog.', 'error');
       })
-      .finally(() => {
-        setLoading(false);
-      });
+      .finally(() => setLoading(false));
   }, [onToast]);
 
   useEffect(() => {
-    loadStoreData();
-  }, [loadStoreData]);
+    loadProducts();
+  }, [loadProducts]);
 
   const resetForm = () => {
     setEditingId('');
+    setProductType('fertilizer');
+    setCategory('Compost');
     setName('');
     setDescription('');
     setBenefits('');
@@ -53,6 +47,8 @@ export function AdminStorePanel({ onDashboardRefresh, onToast }) {
 
   const startEdit = (p) => {
     setEditingId(p.id);
+    setProductType(p.productType || 'fertilizer');
+    setCategory(p.category || 'Compost');
     setName(p.name);
     setDescription(p.description);
     setBenefits((p.benefits || []).join(', '));
@@ -68,6 +64,8 @@ export function AdminStorePanel({ onDashboardRefresh, onToast }) {
     setIsSaving(true);
     try {
       const fd = new FormData();
+      fd.append('productType', productType);
+      fd.append('category', category.trim());
       fd.append('name', name.trim());
       fd.append('description', description.trim());
       fd.append('benefits', benefits);
@@ -82,10 +80,10 @@ export function AdminStorePanel({ onDashboardRefresh, onToast }) {
         if (onToast) onToast('Product updated successfully.', 'success');
       } else {
         await api.adminCreateProduct(fd);
-        if (onToast) onToast('New product added to store.', 'success');
+        if (onToast) onToast('New product added to store catalog.', 'success');
       }
       resetForm();
-      await loadStoreData();
+      await loadProducts();
     } catch (error) {
       if (onToast) onToast(error.message || 'Could not save product.', 'error');
     } finally {
@@ -98,21 +96,10 @@ export function AdminStorePanel({ onDashboardRefresh, onToast }) {
       const fd = new FormData();
       fd.append('isActive', String(!p.isActive));
       await api.adminUpdateProduct(p.id, fd);
-      await loadStoreData();
+      await loadProducts();
       if (onToast) onToast(`${p.name} ${p.isActive ? 'deactivated' : 'activated'}.`, 'success');
     } catch (error) {
       if (onToast) onToast(error.message, 'error');
-    }
-  };
-
-  const handleOrderStatusChange = async (orderId, newStatus) => {
-    try {
-      const res = await api.adminUpdateFertilizerOrderStatus(orderId, { status: newStatus });
-      if (onToast) onToast(res.message || 'Order status updated.', 'success');
-      await loadStoreData();
-      if (onDashboardRefresh) await onDashboardRefresh();
-    } catch (error) {
-      if (onToast) onToast(error.message || 'Could not update order status.', 'error');
     }
   };
 
@@ -120,15 +107,14 @@ export function AdminStorePanel({ onDashboardRefresh, onToast }) {
     <div className="page-section">
       <div className="section-header">
         <div>
-          <h2>Fertilizer Store & Order Management</h2>
-          <p>Manage EcoGas Organic Store catalog, prices, stock, product images, and customer fertilizer orders.</p>
+          <h2>Store Catalog Management</h2>
+          <p>Add, edit, restock, and toggle visibility of Biogas Store and Organic Fertilizer Store products.</p>
         </div>
       </div>
 
-      {/* Add / Edit Product Form */}
       <div className="tracker-card mb-20">
         <div className="card-header-flex">
-          <h3>{editingId ? 'Edit Fertilizer Product' : 'Add New Fertilizer Product'}</h3>
+          <h3>{editingId ? 'Edit Product' : 'Add New Store Product'}</h3>
           {editingId && (
             <button type="button" className="tbl-btn reject" onClick={resetForm}>
               Cancel Edit
@@ -137,6 +123,30 @@ export function AdminStorePanel({ onDashboardRefresh, onToast }) {
         </div>
         <form onSubmit={handleSaveProduct} className="add-waste-form">
           <div className="form-row-3col">
+            <div className="form-group-block">
+              <label htmlFor="prd-type">Store Section</label>
+              <select
+                id="prd-type"
+                value={productType}
+                onChange={(e) => setProductType(e.target.value)}
+                className="custom-form-select"
+              >
+                <option value="fertilizer">Fertilizer Store</option>
+                <option value="biogas">Biogas Store</option>
+              </select>
+            </div>
+            <div className="form-group-block">
+              <label htmlFor="prd-cat">Product Category</label>
+              <input
+                id="prd-cat"
+                type="text"
+                value={category}
+                onChange={(e) => setCategory(e.target.value)}
+                placeholder="Compost, Vermicompost, Household Biogas..."
+                required
+                className="custom-form-input"
+              />
+            </div>
             <div className="form-group-block">
               <label htmlFor="prd-name">Product Name</label>
               <input
@@ -148,6 +158,9 @@ export function AdminStorePanel({ onDashboardRefresh, onToast }) {
                 className="custom-form-input"
               />
             </div>
+          </div>
+
+          <div className="form-row-3col">
             <div className="form-group-block">
               <label htmlFor="prd-unit">Unit</label>
               <select
@@ -158,6 +171,8 @@ export function AdminStorePanel({ onDashboardRefresh, onToast }) {
               >
                 <option value="kg">kg</option>
                 <option value="litre">litre</option>
+                <option value="cylinder">cylinder</option>
+                <option value="unit">unit</option>
               </select>
             </div>
             <div className="form-group-block">
@@ -172,9 +187,6 @@ export function AdminStorePanel({ onDashboardRefresh, onToast }) {
                 className="custom-form-input"
               />
             </div>
-          </div>
-
-          <div className="form-row-2col">
             <div className="form-group-block">
               <label htmlFor="prd-stock">Available Stock</label>
               <input
@@ -183,6 +195,20 @@ export function AdminStorePanel({ onDashboardRefresh, onToast }) {
                 min="0"
                 value={stock}
                 onChange={(e) => setStock(e.target.value)}
+                required
+                className="custom-form-input"
+              />
+            </div>
+          </div>
+
+          <div className="form-row-2col">
+            <div className="form-group-block">
+              <label htmlFor="prd-desc">Description</label>
+              <input
+                id="prd-desc"
+                type="text"
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
                 required
                 className="custom-form-input"
               />
@@ -199,18 +225,6 @@ export function AdminStorePanel({ onDashboardRefresh, onToast }) {
             </div>
           </div>
 
-          <div className="form-group-block">
-            <label htmlFor="prd-desc">Description</label>
-            <input
-              id="prd-desc"
-              type="text"
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              required
-              className="custom-form-input"
-            />
-          </div>
-
           <div className="form-row-2col">
             <div className="form-group-block">
               <label htmlFor="prd-ben">Benefits (comma-separated)</label>
@@ -219,18 +233,16 @@ export function AdminStorePanel({ onDashboardRefresh, onToast }) {
                 type="text"
                 value={benefits}
                 onChange={(e) => setBenefits(e.target.value)}
-                placeholder="Improves soil aeration, Chemical-free"
                 className="custom-form-input"
               />
             </div>
             <div className="form-group-block">
-              <label htmlFor="prd-app">Agricultural Applications (comma-separated)</label>
+              <label htmlFor="prd-app">Applications (comma-separated)</label>
               <input
                 id="prd-app"
                 type="text"
                 value={applications}
                 onChange={(e) => setApplications(e.target.value)}
-                placeholder="Kitchen gardens, Organic farming"
                 className="custom-form-input"
               />
             </div>
@@ -242,8 +254,7 @@ export function AdminStorePanel({ onDashboardRefresh, onToast }) {
         </form>
       </div>
 
-      {/* Product Inventory Table */}
-      <div className="tracker-card mb-20">
+      <div className="tracker-card">
         <div className="card-header-flex">
           <h3>Product Inventory</h3>
           <span className="count-tag">{products.length} Products</span>
@@ -256,6 +267,7 @@ export function AdminStorePanel({ onDashboardRefresh, onToast }) {
               <thead>
                 <tr>
                   <th>Product</th>
+                  <th>Store / Category</th>
                   <th className="text-right">Price</th>
                   <th className="text-right">Stock</th>
                   <th>Status</th>
@@ -275,6 +287,10 @@ export function AdminStorePanel({ onDashboardRefresh, onToast }) {
                           <div className="text-dim small-text">{p.description}</div>
                         </div>
                       </div>
+                    </td>
+                    <td>
+                      <span className="timeline-type-pill">{p.productType}</span>
+                      <div className="small-text">{p.category}</div>
                     </td>
                     <td className="text-right"><strong>₹{p.pricePerUnit}/{p.unit}</strong></td>
                     <td className="text-right">{p.stock} {p.unit}</td>
@@ -296,70 +312,6 @@ export function AdminStorePanel({ onDashboardRefresh, onToast }) {
                           {p.isActive ? 'Deactivate' : 'Activate'}
                         </button>
                       </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </div>
-
-      {/* Fertilizer Orders Table */}
-      <div className="tracker-card">
-        <div className="card-header-flex">
-          <h3>Customer Fertilizer Orders</h3>
-          <span className="count-tag">{orders.length} Orders</span>
-        </div>
-        {orders.length === 0 ? (
-          <p className="timeline-empty">No fertilizer orders placed yet.</p>
-        ) : (
-          <div className="table-responsive">
-            <table className="custom-table">
-              <thead>
-                <tr>
-                  <th>Order / Customer</th>
-                  <th>Items</th>
-                  <th className="text-right">Total</th>
-                  <th>Payment</th>
-                  <th>Address</th>
-                  <th>Status</th>
-                </tr>
-              </thead>
-              <tbody>
-                {orders.map((o) => (
-                  <tr key={o.id}>
-                    <td>
-                      <span className="order-id-badge">{o.orderId}</span>
-                      <div><strong>{o.userName}</strong></div>
-                      <div className="text-dim small-text">{o.contactPhone}</div>
-                    </td>
-                    <td>
-                      {o.items.map((it, idx) => (
-                        <div key={idx} className="small-text">
-                          {it.name} × {it.quantity} {it.unit}
-                        </div>
-                      ))}
-                    </td>
-                    <td className="text-right"><strong>₹{o.totalAmount}</strong></td>
-                    <td>
-                      <div>{o.paymentMethod}</div>
-                      <div className="text-dim small-text">{o.paymentStatus}</div>
-                    </td>
-                    <td className="text-dim small-text">{o.deliveryAddress}</td>
-                    <td>
-                      <select
-                        value={o.status}
-                        onChange={(e) => handleOrderStatusChange(o.id, e.target.value)}
-                        className="status-select sel-green"
-                      >
-                        <option value="Pending">Pending</option>
-                        <option value="Confirmed">Confirmed</option>
-                        <option value="Processing">Processing</option>
-                        <option value="Shipped">Shipped</option>
-                        <option value="Delivered">Delivered</option>
-                        <option value="Cancelled">Cancelled</option>
-                      </select>
                     </td>
                   </tr>
                 ))}

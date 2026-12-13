@@ -27,12 +27,17 @@ const settingSchema = new mongoose.Schema(
     },
     rewardRate: {
       type: Number,
-      default: 150, // 150 points per kg
+      default: 150, // 150 points per kg base rate
       min: 1,
     },
     pointsPerRupee: {
       type: Number,
-      default: 100, // 100 points = ₹100
+      default: 100, // 100 points = ₹1 (configurable by Admin)
+      min: 1,
+    },
+    minWithdrawalRupees: {
+      type: Number,
+      default: 50, // Minimum ₹50 withdrawal
       min: 1,
     },
     biogasYieldFactor: {
