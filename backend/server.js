@@ -81,31 +81,31 @@ import { notFound, errorHandler } from './middleware/errorMiddleware.js';
 const app = express();
 const port = Number(process.env.PORT) || 8000;
 
-const allowedOrigins = Array.from(
-  new Set([
-    process.env.CLIENT_URL,
-    process.env.FRONTEND_URL,
-    'http://localhost:5173',
-    'http://127.0.0.1:5173',
-  ].filter(Boolean)),
-);
+const PRODUCTION_ORIGIN = 'https://eco-gas-1.onrender.com';
+const normalizeOrigin = (value) => String(value || '').trim().replace(/\/+$/, '');
 
 const isLocalOrigin = (origin) =>
   /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin);
 
-app.use(cors({
+const corsOptions = {
   origin: (origin, callback) => {
+    const cleanOrigin = normalizeOrigin(origin);
     if (
-      !origin ||
-      allowedOrigins.includes(origin) ||
-      (process.env.NODE_ENV !== 'production' && isLocalOrigin(origin))
+      !cleanOrigin ||
+      cleanOrigin === PRODUCTION_ORIGIN ||
+      (process.env.NODE_ENV !== 'production' && isLocalOrigin(cleanOrigin))
     ) {
       return callback(null, true);
     }
     return callback(new Error(`Origin ${origin} not allowed by CORS`));
   },
   credentials: true,
-}));
+  methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+  allowedHeaders: ['Content-Type', 'Authorization'],
+};
+
+app.use(cors(corsOptions));
+app.options('*', cors(corsOptions));
 app.use(helmet({
   crossOriginResourcePolicy: { policy: 'cross-origin' },
 }));
