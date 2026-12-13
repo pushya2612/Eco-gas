@@ -1,42 +1,41 @@
 # EcoGas
 
-EcoGas is a React/Vite frontend backed by an Express API and MongoDB. The root Vite entry point uses the integrated frontend in `frontend/src`; the frontend can also be run directly from its own directory.
+EcoGas is a full-stack organic waste management, rewards wallet, biogas, and organic fertilizer platform built with React + Vite (`frontend/`) and Node.js + Express + MongoDB Atlas (`backend/`).
 
-## Local development
+## Project Structure
 
-1. Configure the backend environment:
+- `frontend/` — React + Vite client application
+- `backend/` — Express API server, Mongoose models, controllers, and middleware
 
-   ```powershell
-   Copy-Item backend\.env.example backend\.env
-   ```
+## Local Development
 
-   Set `MONGODB_URI`, a strong `JWT_SECRET`, and unique `ADMIN_USERNAME`, `ADMIN_PHONE`, and `ADMIN_PASSWORD` values in `backend\.env`. The configured admin account is created at startup when it does not exist. An existing account is only promoted when its password matches `ADMIN_PASSWORD`.
+### 1. Backend (`http://localhost:8000`)
 
-2. Start the backend in one terminal:
+```powershell
+cd backend
+npm install
+npm run dev
+```
 
-   ```powershell
-   Set-Location backend
-   npm install
-   npm run dev
-   ```
+Copy `backend/.env.example` to `backend/.env` and configure `MONGODB_URI`, `JWT_SECRET`, and admin credentials if not already set.
 
-3. Configure and start the frontend in another terminal:
+### 2. Frontend (`http://localhost:5173`)
 
-   ```powershell
-   Copy-Item .env.example .env.local
-   npm install
-   npm run dev
-   ```
+```powershell
+cd frontend
+npm install
+npm run dev
+```
 
-   Set `VITE_API_URL` to the backend origin (for example `http://localhost:8000`) or to the API root ending in `/api`. The frontend adds `/api` when it is omitted.
-
-For Vercel, configure `VITE_API_URL` as a build environment variable using the deployed backend origin, and set the backend's `CLIENT_URL` to the deployed frontend origin.
+Copy `frontend/.env.example` to `frontend/.env` and ensure `VITE_API_URL=http://localhost:8000/api`.
 
 ## Validation
 
 ```powershell
+cd frontend
 npm run lint
 npm run build
-Set-Location backend
+
+cd ..\backend
 npm test
 ```
