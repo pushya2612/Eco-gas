@@ -84,6 +84,7 @@ const port = Number(process.env.PORT) || 8000;
 const allowedOrigins = Array.from(
   new Set([
     process.env.CLIENT_URL,
+    process.env.FRONTEND_URL,
     'http://localhost:5173',
     'http://127.0.0.1:5173',
   ].filter(Boolean)),
@@ -454,8 +455,8 @@ const start = async () => {
   await connectDB();
   await ensureAdminAccount();
   await ensureInitialFertilizers();
-  server = app.listen(port, () => {
-    console.log(`[Server] EcoGas API listening on http://localhost:${port}`);
+  server = app.listen(port, '0.0.0.0', () => {
+    console.log(`[Server] EcoGas API listening on http://0.0.0.0:${port}`);
   });
   server.on('error', async (err) => {
     if (err?.code === 'EADDRINUSE') {
